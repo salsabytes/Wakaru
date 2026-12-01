@@ -6,6 +6,8 @@ import { Boom } from '@hapi/boom'
 import {
   Browsers,
   DisconnectReason,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   makeWASocket,
   useMultiFileAuthState,
@@ -13,6 +15,7 @@ import {
   type CacheStore,
   type GroupMetadata,
   type WASocket,
+  type WAVersion,
 } from 'baileys'
 import { getMessage } from './lib/wa/store.ts'
 import { botMarkOnline } from './lib/config.ts'
@@ -35,6 +38,27 @@ let isShuttingDown = false
 let isAskingPairingCode = false
 let reconnectAttempts = 0
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+// Cache the last known-good WA Web version so reconnects still work when fetches fail.
+let lastGoodWaVersion: WAVersion | undefined
+
+// WA rejects stale client versions with 405 (client_too_old).
+// Resolve a current version before connecting; fall back to the last good one.
+async function resolveWaVersion(): Promise<WAVersion | undefined> {
+  for (const fetchVersion of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+    try {
+      const result = await fetchVersion({})
+      if (result.isLatest) {
+        lastGoodWaVersion = result.version
+        return result.version
+      }
+      const errMsg = result.error instanceof Error ? result.error.message : result.error ? String(result.error) : 'unknown'
+      logger.warn(`WA version fetch not latest (${fetchVersion.name}):`, errMsg)
+    } catch (err) {
+      logger.warn(`WA version fetch failed (${fetchVersion.name}):`, (err as Error).message)
+    }
+  }
+  return lastGoodWaVersion
+}
 
 // stdin stays untouched until a pairing code is actually needed. A module-level
 // readline interface keeps the event loop alive forever, so anything importing
@@ -65,7 +89,10 @@ export async function connectToWhatsApp(
   onUpdateHandler = onUpdate
   onParticipantsHandler = onParticipants
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR)
+  const version = await resolveWaVersion()
+  if (version) logger.info(`WA web version: ${version.join('.')}`)
   waka = makeWASocket({
+    ...(version ? { version } : {}),
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, silentLog),
