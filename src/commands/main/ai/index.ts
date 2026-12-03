@@ -612,7 +612,18 @@ export default {
 
     // Render image search results as a WhatsApp carousel when available.
     const cleanImages = (images || []).filter((im) => /^https?:\/\//i.test(String(im?.url || ''))).slice(0, 10)
-    const waSafe = waText(finalText).replace(/!\[[^\]]*\]\([^)]+\)\n?/g, '').replace(/\n{3,}/g, '\n\n').trim()
+    let waSafe = waText(finalText)
+      .replace(/!\[[^\]]*\]\([^)]+\)\n?/g, '')
+      .replace(/^\s*!\S.*$/gm, '')
+    for (const im of cleanImages) {
+      const u = String(im.url || '').trim()
+      if (u) waSafe = waSafe.split(u).join('')
+    }
+    waSafe = waSafe
+      .replace(/https?:\/\/\S+\.(?:png|jpe?g|gif|webp)(?:\?\S*)?/gi, '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
     if (cleanImages.length) {
       const desc = waSafe.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean)
       const cards = cleanImages.map((im, i) => ({
