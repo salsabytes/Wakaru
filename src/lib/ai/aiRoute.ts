@@ -42,7 +42,7 @@ const OUTSIDE_HINT = /\b(hp|handphone|laptop|pc|komputer|android|iphone|galeri|k
 export const TOPIC_BREAK = /\b(ganti topik|ngobrol aja|ngobrol lain|cerita|curhat|puisi|jokes|lelucon|lupakan|abaikan|udah deh|cukup|makasih|terima kasih|thanks|bye|dadah|ngomongin lain)\b/i
 export const CONTINUE_HINT =
   /\b(stylenya|style|desain(?:nya)?|design|warnanya|warna|tampilan(?:nya)?|layout|ui|font|teksnya|judulnya|posisi(?:nya)?|geser|jangan gitu|gitu ja|kayak tadi|yang tadi|edit ulang|ulang(?:i|in)?|revisi|kurang pas|belum pas|masih salah|terlalu|agak|sedikit|tambahin|kurangin)\b/i
-const BOT_ACTION_HINT = /\b(sticker|stiker|download|unduh|ytmp3|ytmp4|play|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|pinterest|soundcloud|spotify|twitter|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|hd\b|upscale|brat|toimg|toaudio|menu|wiki)\b/i
+const BOT_ACTION_HINT = /\b(sticker|stiker|download|unduh|ytmp3|ytmp4|play|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|twitter|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|hd\b|upscale|brat|toimg|toaudio|menu|wiki)\b/i
 
 export const isStandaloneBuild = (text: string): boolean => STANDALONE_BUILD.test(String(text ?? ''))
 

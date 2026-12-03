@@ -24,6 +24,7 @@ const failed = (text: string): ToolResult => ({ text, sent: false, failed: true 
 
 export const runTool = async (r: { name: string; args: string }, ctx: CommandContext): Promise<ToolResult> => {
   if (r.name === 'ai') return failed('[ai] denied — no self-recursion')
+  if (r.name === 'pinterest') return failed('[pinterest] skipped — prioritize AI image search; use .pinterest only when user explicitly asks')
   const cmd = await getCommand(r.name)
   if (!cmd) return failed(`[${r.name}] no such command`)
   if (cmd.groupOnly && !ctx.isGroup) return failed(`[${r.name}] denied — groups only`)
