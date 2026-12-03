@@ -642,25 +642,39 @@ export default {
       .replace(/\n{3,}/g, '\n\n')
       .trim()
     if (limitedImages.length) {
-      const desc = waSafe.split(/\n{2,}/).map((s) => s.replace(/^\s*[\d.)-]+\s*/, '').trim()).filter(Boolean)
-      const cards = limitedImages.map((im, i) => ({
-        image: im.url,
-        body: (desc[i] || desc[0] || im.title || `Gambar ${i + 1}`).slice(0, 300),
-        footer: `Gambar ${i + 1}/${limitedImages.length}`,
-        buttons: [{ text: 'Buka', url: im.url }],
-      }))
+      const lines = waSafe.split('\n').map((l) => l.trim()).filter(Boolean)
+      const numbered: Array<{ n: number; text: string }> = []
+      for (const l of lines) {
+        const m = /^(?:[*_~`]*\s*)?(\d+)[.)\-:]\s*(.+)$/.exec(l)
+        if (m) numbered.push({ n: Number(m[1]), text: m[2].replace(/[*_~`]/g, '').trim() })
+      }
+      const byN = new Map(numbered.map((x) => [x.n, x.text]))
+      const seq = numbered.map((x) => x.text)
+      const fallbackDesc = waSafe.split(/\n{2,}/).map((s) => s.replace(/^\s*[\d.)-]+\s*/, '').trim()).filter(Boolean)
+      const cards = limitedImages.map((im, i) => {
+        const title = byN.get(i + 1) || seq[i] || im.title || `Gambar ${i + 1}`
+        const body = (byN.get(i + 1) || seq[i] || fallbackDesc[i] || im.title || `Gambar ${i + 1}`).slice(0, 300)
+        return {
+          image: im.url,
+          title: title.slice(0, 80),
+          body,
+          footer: `Gambar ${i + 1}/${limitedImages.length}`,
+          buttons: [{ text: 'Buka', url: im.url }],
+        }
+      })
+      const header = (lines.find((l) => !/^(?:[*_~`]*\s*)?\d+[.)\-:]/.test(l) && l.length < 120) || 'Hasil gambar').slice(0, 1024)
       try {
         if (cards.length === 1) {
           await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cards[0].body)
           return
         }
-        await sendCarousel(ctx.sock, ctx.chat, { text: (desc[0] || 'Hasil gambar').slice(0, 1024), cards })
+        await sendCarousel(ctx.sock, ctx.chat, { text: header, cards })
         return
       } catch (err) {
         logger.warn('ai image carousel failed, fallback to images:', err)
         try {
           for (let i = 0; i < limitedImages.length; i++) {
-            const cap = i === 0 ? waSafe.slice(0, 1024) : (desc[i] || imTitle(limitedImages[i], i))
+            const cap = i === 0 ? `${header}\n\n${cards[i].body}`.slice(0, 1024) : cards[i].body
             await ctx.sendImage(await fetchBuffer(limitedImages[i].url, { headers: { 'User-Agent': UA } }), cap)
           }
           return
