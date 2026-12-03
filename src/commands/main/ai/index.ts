@@ -612,22 +612,38 @@ export default {
     }
 
     // Render image search results as a WhatsApp carousel when available.
-    const seenUrls = new Set<string>()
-    const cleanImages: AiImage[] = []
-    const imTitle = (im: AiImage, i: number) => im?.title || `Gambar ${i + 1}`
-    const pushImage = (url?: string, title?: string) => {
-      const u = String(url || '').trim().replace(/[)\].,]+$/, '')
-      if (!/^https?:\/\//i.test(u) || seenUrls.has(u)) return
-      seenUrls.add(u)
-      cleanImages.push({ url: u, ...(title ? { title: title.slice(0, 200) } : {}) })
+    const collectImages = (text: string, imgs?: AiImage[]): AiImage[] => {
+      const seenUrls = new Set<string>()
+      const out: AiImage[] = []
+      const push = (url?: string, title?: string) => {
+        const u = String(url || '').trim().replace(/[)\].,]+$/, '')
+        if (!/^https?:\/\//i.test(u) || seenUrls.has(u)) return
+        seenUrls.add(u)
+        out.push({ url: u, ...(title ? { title: title.slice(0, 200) } : {}) })
+      }
+      for (const im of imgs || []) push(im?.url, im?.title)
+      for (const m of String(text || '').matchAll(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) push(m[2], m[1])
+      for (const m of String(text || '').matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+        const u = m[0]
+        if (/images\.openai\.com|oaidalle|cdn\.openai|pbs\.twimg|pinimg|wikimedia|googleusercontent|unsplash|pexels|staticflickr/i.test(u) || /\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(u)) push(u)
+      }
+      return out.slice(0, 10)
     }
-    for (const im of images || []) pushImage(im?.url, im?.title)
-    for (const m of String(finalText || '').matchAll(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) pushImage(m[2], m[1])
-    for (const m of String(finalText || '').matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
-      const u = m[0]
-      if (/images\.openai\.com|oaidalle|cdn\.openai|pbs\.twimg|pinimg|wikimedia|googleusercontent|unsplash|pexels|staticflickr/i.test(u) || /\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(u)) pushImage(u)
+    let limitedImages = collectImages(finalText, images)
+    const wantsImages = /\b(cari(?:in|kan)?|pilih(?:kan)?|carikan|gambar|foto|wallpaper|image|photo|picture|pinterest)\b/i.test(query)
+    if (!limitedImages.length && wantsImages && finalText && !finalText.startsWith('?')) {
+      try {
+        const retry = await askLLM([{ role: 'user', content: `${query}\n\nWajib kirim hasil dengan URL gambar langsung yang valid. Format tiap item:\n1. Judul\n![Judul](https://...)\nDeskripsi singkat\n\nJangan pakai placeholder, jangan kosong.` }], [])
+        const rt = String(retry?.text || '').trim()
+        if (rt) {
+          finalText = rt
+          if (Array.isArray(retry.images) && retry.images.length) images = retry.images
+          limitedImages = collectImages(finalText, images)
+        }
+      } catch (err) {
+        logger.warn('ai image retry failed:', err)
+      }
     }
-    const limitedImages = cleanImages.slice(0, 10)
     let waSafe = waText(finalText)
       .replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '$1')
       .replace(/^\s*!\S.*$/gm, '')
