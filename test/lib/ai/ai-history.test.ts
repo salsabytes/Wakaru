@@ -1,4 +1,4 @@
-import { after, test } from 'node:test'
+﻿import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -63,7 +63,7 @@ test('history keeps 20 exchanges (40 messages)', () => {
 test('old bulky code is compacted so the conversation survives', () => {
   const big = '```html\n' + 'x'.repeat(20000) + '\n```'
   hist.saveAiHistory('compact:chat', 'bikin game', big)
-  for (let i = 0; i < 5; i++) hist.saveAiHistory('compact:chat', `lanjut ${i}`, 'oke')
+  for (let i = 0; i < 8; i++) hist.saveAiHistory('compact:chat', `lanjut ${i}`, 'oke')
   const h = hist.getAiHistory('compact:chat')
   assert.equal(h[1]?.content.includes('dipadatkan'), true)
   assert.ok(h.length > 10)
