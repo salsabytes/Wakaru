@@ -14,7 +14,6 @@ const isTikTok = (u: string) => /tiktok\.com\//i.test(u)
 const isInstagram = (u: string) => /instagram\.com\//i.test(u)
 const isFacebook = (u: string) => /(?:facebook\.com|fb\.watch)\//i.test(u)
 const isTwitter = (u: string) => /(?:twitter\.com|x\.com)\//i.test(u)
-const isPinterest = (u: string) => /(?:pinterest\.com|pin\.it)\//i.test(u)
 const isYouTube = (u: string) => /(?:youtube\.com|youtu\.be)\//i.test(u)
 const isSoundCloud = (u: string) => /soundcloud\.com\//i.test(u)
 const isSpotify = (u: string) => /spotify\.com\//i.test(u)
@@ -53,12 +52,7 @@ export const maybeAutoDownload = async (ctx: CommandContext): Promise<boolean> =
       await sendMediaOrCarousel(ctx, r)
       return true
     }
-    if (isPinterest(url)) {
-      await ctx.react('⏳').catch(() => {})
-      const r = await wakafy.media('/v1/media/pindl', url, { label: 'pinterest' })
-      await sendMediaOrCarousel(ctx, r)
-      return true
-    }
+    // Pinterest autodl disabled: prefer AI image search unless user explicitly uses .pinterest.
     if (isYouTube(url)) {
       await ctx.react('⏳').catch(() => {})
       const r = await downloadYouTube(url, 'audio')
