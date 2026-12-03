@@ -483,7 +483,8 @@ export default {
       return ctx.reply(decision.clarify || 'Maksud kamu soal repo/kode Wakaru ini, atau hal lain? Balas pakai `@repo ...` atau `@chat ...` ya.')
     }
 
-    const repoEnabled = ctx.isOwner && (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || decision.intent === 'research')
+    const imageSearchReq = /\b(cari(?:in|kan)?|carikan|pilih(?:kan)?|gambar|foto|wallpaper|image|photo|picture|pinterest)\b/i.test(query)
+    const repoEnabled = ctx.isOwner && !imageSearchReq && (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || decision.intent === 'research')
     const prevTask = getTask(histKey)
     const continuingRepoTask = !!(prevTask && prevTask.status === 'active' && isActiveRepoTask(histKey))
     const wantsChangeReq = wantsCodeChange(query) || decision.intent === 'repo_edit'
@@ -499,7 +500,7 @@ export default {
     }
 
     // task memory
-    if (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || (decision.intent === 'research' && repoEnabled)) {
+    if (!imageSearchReq && (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || (decision.intent === 'research' && repoEnabled))) {
       const continuing = continuingRepoTask && (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || decision.intent === 'research')
       const intentForTask = canWrite ? 'repo_edit' : decision.intent
       setTask(histKey, {
