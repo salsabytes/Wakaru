@@ -170,7 +170,7 @@ const tryParse = (text: string): { summary?: string; facts?: string[] } | null =
 export function scheduleMemoryRefresh(
   key: string,
   history: ChatMsg[],
-  ask: (msgs: ChatMsg[]) => Promise<string>,
+  ask: (msgs: ChatMsg[]) => Promise<string | { text: string }>,
 ): void {
   const now = Date.now()
   // Skip if busy, too soon, or not enough history to summarize
@@ -191,7 +191,8 @@ export function scheduleMemoryRefresh(
         { role: 'user', content: recent },
       ]
       const out = await ask(prompt)
-      const data = tryParse(out)
+      const text = typeof out === 'string' ? out : out?.text || ''
+      const data = tryParse(text)
       if (!data) return
       if (typeof data.summary === 'string' && data.summary.trim()) setSummary(key, data.summary)
       if (Array.isArray(data.facts)) addFacts(key, data.facts.map(String))

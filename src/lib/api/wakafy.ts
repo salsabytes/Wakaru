@@ -1,7 +1,7 @@
-import { UA, fetchBuffer } from './http.ts'
+﻿import { UA, fetchBuffer } from './http.ts'
 
 // the direct+meta contract every media endpoint speaks: one JSON shape for
-// singles, carousels, and story trays — per-item CDN links, never buffers
+// singles, carousels, and story trays â€” per-item CDN links, never buffers
 export interface WakafyItem {
   index: number
   kind: string
@@ -25,9 +25,12 @@ export type WakafyMedia = { type: 'video' | 'image' | 'audio'; buf: Buffer; url:
 export type WakafyLink = { type: WakafyMedia['type']; url: string }
 
 // Frames emitted by stream-capable ext plugins (ai-chat live=true).
+export interface WakafyImage { url: string; title?: string; page_url?: string; thumbnail_url?: string }
 export interface WakafyStreamEvent {
   delta?: string
   reset?: string
+  image?: WakafyImage
+  images?: WakafyImage[]
   done?: boolean
   text?: string
   error?: string
@@ -35,13 +38,13 @@ export interface WakafyStreamEvent {
 
 const mediaType = (kind?: string): WakafyMedia['type'] => (kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'image')
 
-// tiny SDK for our own API — auth, errors, and titles handled once here,
-// callers just pick json (metadata), file (bytes), or media (link → files)
+// tiny SDK for our own API â€” auth, errors, and titles handled once here,
+// callers just pick json (metadata), file (bytes), or media (link â†’ files)
 export const wakafy = {
   // point at local dev server with WAKAFY_BASE=http://localhost:8080
   base: process.env.WAKAFY_BASE || 'https://api.wakafy.store',
 
-  // public free key by design (unlimited tier, no signup) — set
+  // public free key by design (unlimited tier, no signup) â€” set
   // WAKAFY_API_KEY only when you own a personal key
   get key(): string {
     return process.env.WAKAFY_API_KEY || '@waka:alpha'
@@ -121,7 +124,7 @@ export const wakafy = {
     path: string,
     body: unknown,
     opts: { timeout?: number; onEvent?: (ev: WakafyStreamEvent) => void; signal?: AbortSignal } = {},
-  ): Promise<{ text: string }> {
+  ): Promise<{ text: string; images?: WakafyImage[] }> {
     const res = await fetch(this.url(path), {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -136,11 +139,12 @@ export const wakafy = {
     }
     const ct = (res.headers.get('content-type') || '').toLowerCase()
     if (!ct.includes('text/event-stream') || !res.body) {
-      const data = (await res.json().catch(() => null)) as { text?: string } | null
+      const data = (await res.json().catch(() => null)) as { text?: string; images?: WakafyImage[] } | null
       const text = String(data?.text || '').trim()
       if (!text) throw new Error('ai: empty response')
-      opts.onEvent?.({ done: true, text })
-      return { text }
+      const images = Array.isArray(data?.images) ? data.images : undefined
+      opts.onEvent?.({ done: true, text, ...(images?.length ? { images } : {}) })
+      return { text, ...(images?.length ? { images } : {}) }
     }
 
     const reader = res.body.getReader()
@@ -149,6 +153,14 @@ export const wakafy = {
     let acc = ''
     let final = ''
     let err = ''
+    const images: WakafyImage[] = []
+    const seen = new Set<string>()
+    const pushImage = (img?: WakafyImage) => {
+      const url = String(img?.url || '').trim()
+      if (!url || seen.has(url)) return
+      seen.add(url)
+      images.push({ url, ...(img?.title ? { title: img.title } : {}), ...(img?.page_url ? { page_url: img.page_url } : {}), ...(img?.thumbnail_url ? { thumbnail_url: img.thumbnail_url } : {}) })
+    }
     const handle = (line: string): void => {
       if (!line.startsWith('data:')) return
       const raw = line.slice(5).trim()
@@ -162,6 +174,8 @@ export const wakafy = {
       if (ev.error) err = String(ev.error)
       if (typeof ev.reset === 'string') acc = ev.reset
       if (typeof ev.delta === 'string') acc += ev.delta
+      if (ev.image) pushImage(ev.image)
+      if (Array.isArray(ev.images)) for (const img of ev.images) pushImage(img)
       if (ev.done) final = String(ev.text ?? acc)
       opts.onEvent?.(ev)
     }
@@ -184,7 +198,7 @@ export const wakafy = {
     const text = (final || acc).trim()
     if (err) throw new Error(err)
     if (!text) throw new Error('ai: empty response')
-    return { text }
+    return { text, ...(images.length ? { images } : {}) }
   },
 
   async file(
@@ -220,20 +234,20 @@ export const wakafy = {
             } catch {
               title = name
             }
-            // filenames arrive as "Title.mp4" — strip the ext so it reads as a caption
+            // filenames arrive as "Title.mp4" â€” strip the ext so it reads as a caption
             if (opts.strip) title = title.replace(opts.strip, '')
           }
         },
       })
       return { buf, title }
     } catch (err) {
-      // fetchBuffer throws raw "download http N" — translate via the friendly mapping above
+      // fetchBuffer throws raw "download http N" â€” translate via the friendly mapping above
       const m = (err as Error)?.message?.match(/^download http (\d+)(?:: ([\s\S]*))?$/)
       throw m ? this.error(Number(m[1]), m[2] ?? '') : err
     }
   },
 
-  // the easy one: link in → files out. resolves via direct+meta (CDN links,
+  // the easy one: link in â†’ files out. resolves via direct+meta (CDN links,
   // no bytes proxied through our server), then pulls each item straight
   // from the edge. one failed item never kills the rest; earlier items win
   // the total-bytes budget.
@@ -261,7 +275,7 @@ export const wakafy = {
         items.slice(i, i + concurrency).map(async (it) => ({
           type: mediaType(it.kind),
           url: it.cdn_url!,
-          // CDN links need no auth — no server hop (! is safe: filtered for cdn_url above)
+          // CDN links need no auth â€” no server hop (! is safe: filtered for cdn_url above)
           buf: await fetchBuffer(it.cdn_url!, { headers: { 'User-Agent': UA } }),
         })),
       )
@@ -295,7 +309,7 @@ export const wakafy = {
     }
   },
 
-  // no-auth liveness check — first thing to run when switching bases
+  // no-auth liveness check â€” first thing to run when switching bases
   async ping(): Promise<boolean> {
     try {
       const res = await fetch(`${this.base}/healthz`, { signal: AbortSignal.timeout(10_000) })
@@ -316,7 +330,7 @@ if (process.env.WAKAFY_SELFTEST) {
   // prove the key itself is accepted, not just the server alive
   const me = await wakafy.json<{ display_name?: string; plan?: string }>('/v1/auth/me')
   console.log(`wakafy login as=${me.display_name ?? '?'} plan=${me.plan ?? '?'} (forest = unlimited free key)`)
-  // let sockets drain first — instant exit trips a libuv teardown race on Windows
+  // let sockets drain first â€” instant exit trips a libuv teardown race on Windows
   await new Promise((r) => setTimeout(r, 200))
   process.exit(0)
 }

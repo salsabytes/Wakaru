@@ -140,8 +140,8 @@ export const decideIntent = async (input: DecideInput): Promise<IntentDecision> 
     input.quoted ? `quoted_message (user is replying to this):\n${String(input.quoted).slice(0, 600)}` : '',
     `message:\n${String(input.text || '').slice(0, 1200)}`,
   ].filter(Boolean).join('\n\n')
-  const reply = await askLLM([INTENT_SYS, { role: 'user', content: user }])
-  const data = safeJson(reply)
+  const res = await askLLM([INTENT_SYS, { role: 'user', content: user }])
+  const data = safeJson(res.text)
   if (!data || !data.intent) throw new Error('unclassified intent')
   return norm(data)
 }

@@ -1,4 +1,5 @@
-﻿import { askLLM, type AiFileInput, type ChatMsg } from '../../../lib/ai/llm.ts'
+﻿import { askLLM, type AiFileInput, type AiImage, type AiResult, type ChatMsg } from '../../../lib/ai/llm.ts'
+import { sendCarousel } from '../../../lib/wa/buttons.ts'
 import { asksForListing, createFileTools, ensureListingShown, parseAgentActions, repoNudge, runAgentAction, wantsCodeChange, REPO_ROOT, type FileTools } from '../../../lib/ai/agentFiles.ts'
 import { sendRepoPath } from '../../../lib/ai/agentSend.ts'
 import { codegenFiles } from '../../../lib/ai/aiCodegen.ts'
@@ -140,6 +141,7 @@ interface RunOpts {
 interface ExchangeResult {
   text: string | null
   toolsRun: number
+  images?: AiImage[]
 }
 
 const DENIES_TOOL_ACCESS =
@@ -216,6 +218,7 @@ const runExchange = async (
   let refusalFixed = false
   let nudges = 0
   let wrote = false
+  let images: AiImage[] | undefined
 
   let previewTimer: ReturnType<typeof setTimeout> | undefined
   let previewText = ''
@@ -254,11 +257,15 @@ const runExchange = async (
     let reply: string
     const onDelta = progress ? (full: string): void => queuePreview(full) : undefined
     try {
-      reply = (await askLLM(msgs, [], onDelta)).trim()
+      const res = await askLLM(msgs, [], onDelta)
+      reply = String(res.text || '').trim()
+      if (Array.isArray(res.images) && res.images.length) images = res.images
     } catch (err) {
       if (round === 0) {
         await new Promise((r) => setTimeout(r, 1500))
-        reply = (await askLLM(msgs, [], onDelta)).trim()
+        const res = await askLLM(msgs, [], onDelta)
+        reply = String(res.text || '').trim()
+        if (Array.isArray(res.images) && res.images.length) images = res.images
       } else throw err
     } finally {
       stopPreview()
@@ -351,8 +358,8 @@ const runExchange = async (
           }
         }
         if (retry) continue
-        if (doneText !== undefined) { await done(); return { text: finish(doneText), toolsRun } }
-        if (round === lastRound) { await done(); return { text: clip(results.join('\n\n'), 3500), toolsRun } }
+        if (doneText !== undefined) { await done(); return { text: finish(doneText), toolsRun, images } }
+        if (round === lastRound) { await done(); return { text: clip(results.join('\n\n'), 3500), toolsRun, images } }
         await show(await tx('aiThinking'))
         msgs.push({ role: 'assistant', content: reply })
         msgs.push({ role: 'user', content: `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\nContinue. Use @done when finished.` })
@@ -367,7 +374,7 @@ const runExchange = async (
       await ensure()
       const checked = await runChecks(checks)
       lines = checked.map((r) => `${r.ok ? '✅' : '❌'} ${checkLabel(r.kind)}`)
-      if (round === lastRound) { await done(); return { text: finish(clean || checked.map((r) => r.text).join('\n')), toolsRun } }
+      if (round === lastRound) { await done(); return { text: finish(clean || checked.map((r) => r.text).join('\n')), toolsRun, images } }
       if (!checked.every((r) => r.ok)) {
         await show(await tx('aiCheckFixing'))
         msgs.push({ role: 'assistant', content: reply })
@@ -384,7 +391,7 @@ const runExchange = async (
     }
 
     const runs = parseRuns(clean)
-    if (!runs.length) { await done(); return { text: finish(clean || reply), toolsRun } }
+    if (!runs.length) { await done(); return { text: finish(clean || reply), toolsRun, images } }
 
     if (progress) await show(await tx('aiTools', { name: runs.map((r) => r.name).join(', ') }))
     const results: string[] = []
@@ -396,16 +403,16 @@ const runExchange = async (
       sent ||= out.sent
       failed ||= out.failed
     }
-    if (sent && !failed) { await done(); return { text: null, toolsRun } }
+    if (sent && !failed) { await done(); return { text: null, toolsRun, images } }
     msgs.push({ role: 'assistant', content: reply })
     const resultPrompt = AI_FREE
       ? `tool results:\n${results.join('\n')}\nReply to the user naturally.`
       : `tool results:\n${results.join('\n')}\nReply to the user in ONE short message.`
     msgs.push({ role: 'user', content: resultPrompt })
-    if (round === lastRound) { await done(); return { text: results.join('\n'), toolsRun } }
+    if (round === lastRound) { await done(); return { text: results.join('\n'), toolsRun, images } }
   }
   await done()
-  return { text: '', toolsRun }
+  return { text: '', toolsRun, images }
 }
 
 export default {
@@ -513,6 +520,7 @@ export default {
 
     let finalText: string | null = ''
     let toolsRun = 0
+    let images: AiImage[] | undefined
     const repo: RepoSession | undefined = repoEnabled ? {} : undefined
     try {
       const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: formatTaskScratchpad(histKey) || undefined })
@@ -527,6 +535,7 @@ export default {
         const ex = await runExchange(msgs, ctx, repoEnabled || decision.intent === 'research', repo, { canWrite, intent: decision })
         finalText = ex.text
         toolsRun = ex.toolsRun
+        images = ex.images
       } catch (err) {
         finalText = `❌ ${(err as Error).message}`
       } finally {
@@ -571,7 +580,7 @@ export default {
       ctx.sock.sendPresenceUpdate('composing', ctx.chat).catch(() => {})
       const tools = await createFileTools(REPO_ROOT)
       try {
-        const gen = await codegenFiles({ task: userText, tools, ask: (m) => askLLM(m) })
+        const gen = await codegenFiles({ task: userText, tools, ask: async (m) => (await askLLM(m)).text })
         finalText = gen.text
         codegenOk = gen.ok
         if (gen.ok) {
@@ -596,12 +605,29 @@ export default {
     if (finalText.trim()) {
       saveAiHistory(histKey, userText, finalText, files)
       if (pendingFiles.length) clearPendingAiFiles(histKey)
-      scheduleMemoryRefresh(histKey, getAiHistory(histKey), askLLM)
+      scheduleMemoryRefresh(histKey, getAiHistory(histKey), (m) => askLLM(m))
     } else {
       finalText = await tx('aiEmpty')
     }
 
-    const waSafe = waText(finalText)
+    const cleanImages = (images || []).filter((im) => /^https?:\/\//i.test(String(im?.url || ''))).slice(0, 10)
+    const waSafe = waText(finalText).replace(/!\[[^\]]*\]\([^)]+\)\n?/g, '').replace(/\n{3,}/g, '\n\n').trim()
+    if (cleanImages.length) {
+      const desc = waSafe.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean)
+      const cards = cleanImages.map((im, i) => ({
+        image: im.url,
+        body: (desc[i] || desc[0] || im.title || `Gambar ${i + 1}`).slice(0, 300),
+        footer: `Gambar ${i + 1}/${cleanImages.length}`,
+        buttons: [{ text: 'Buka', url: im.url }],
+      }))
+      try {
+        await sendCarousel(ctx.sock, ctx.chat, { text: (desc[0] || 'Hasil gambar').slice(0, 1024), cards })
+        return
+      } catch (err) {
+        logger.warn('ai image carousel failed, text fallback:', err)
+      }
+    }
+
     if (!waSafe.trim()) return
     const parts = parseRich(waSafe)
     if (hasRich(parts)) {

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { wakafy, type WakafyStreamEvent } from '../api/wakafy.ts'
+import { wakafy, type WakafyStreamEvent, type WakafyImage } from '../api/wakafy.ts'
 import { botAiApiKey, botAiBaseUrl, botAiModel, botAiPath, botAiProvider } from './aiConfig.ts'
 
 const exec = promisify(execFile)
@@ -14,11 +14,13 @@ export type AiFileInput = { data: string; name?: string; mime?: string }
 // One chat message. `files` only when we attach media.
 export type ChatMsg = { role: string; content: string; files?: AiFileInput[] }
 export type FlatMsg = { role: string; content: string }
+export type AiImage = WakafyImage
+export type AiResult = { text: string; images?: AiImage[] }
 
 // --- provider abstraction (groundwork, behavior-preserving default: wakafy) ---
 export interface LLMProvider {
   name: string
-  ask(messages: ChatMsg[], files?: AiFileInput[], onDelta?: (full: string) => void, signal?: AbortSignal): Promise<string>
+  ask(messages: ChatMsg[], files?: AiFileInput[], onDelta?: (full: string) => void, signal?: AbortSignal): Promise<AiResult>
 }
 
 const TIMEOUT = 120_000
@@ -216,10 +218,10 @@ const wakafyProvider: LLMProvider = {
       throw new Error('ai: pesan/lampiran kegedean buat API (maks ~250KB)')
     }
     if (!onDelta) {
-      const res = await wakafy.jsonPost<{ text?: string }>(AI_PATH, payload, { timeout: TIMEOUT, signal })
+      const res = await wakafy.jsonPost<{ text?: string; images?: AiImage[] }>(AI_PATH, payload, { timeout: TIMEOUT, signal })
       const text = String(res?.text || '').trim()
       if (!text) throw new Error('ai: empty response')
-      return text
+      return { text, ...(Array.isArray(res?.images) && res.images.length ? { images: res.images } : {}) }
     }
     payload.live = true
     let acc = ''
@@ -232,7 +234,7 @@ const wakafyProvider: LLMProvider = {
     const res = await wakafy.streamPost(AI_PATH, payload, { timeout: TIMEOUT, onEvent: emit, signal })
     const text = String(res?.text || '').trim()
     if (!text) throw new Error('ai: empty response')
-    return text
+    return { text, ...(Array.isArray(res?.images) && res.images.length ? { images: res.images } : {}) }
   },
 }
 
@@ -268,7 +270,7 @@ const openaiCompatProvider: LLMProvider = {
     const c = data?.choices?.[0]?.message?.content
     const text = (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x: any) => x?.text || '').join('') : '').trim()
     if (!text) throw new Error('ai: empty response')
-    return text
+    return { text }
   },
 }
 
@@ -286,7 +288,7 @@ export async function askLLM(
   files: AiFileInput[] = [],
   onDelta?: (full: string) => void,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<AiResult> {
   const provider = getProvider()
   let lastErr: unknown
   let emitted = false

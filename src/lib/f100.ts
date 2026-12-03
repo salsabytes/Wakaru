@@ -51,8 +51,9 @@ const isGoodQuestion = async (q: Q): Promise<boolean> => {
       askLLM([{ role: 'user', content: prompt }]),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error('f100 quality timeout')), AI_TIMEOUT)),
     ])
-    const m = String(raw).match(/\{[\s\S]*\}/)
-    const obj = JSON.parse(m?.[0] ?? String(raw)) as { ok?: unknown }
+    const text = typeof raw === 'string' ? raw : raw?.text || ''
+    const m = String(text).match(/\{[\s\S]*\}/)
+    const obj = JSON.parse(m?.[0] ?? String(text)) as { ok?: unknown }
     return obj.ok === true
   } catch {
     return true
@@ -75,8 +76,9 @@ const curateAnswers = async (q: Q): Promise<Q> => {
       askLLM([{ role: 'user', content: prompt }]),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error('f100 curate timeout')), AI_TIMEOUT)),
     ])
-    const m = String(raw).match(/\{[\s\S]*\}/)
-    const obj = JSON.parse(m?.[0] ?? String(raw)) as { jawaban?: unknown }
+    const text = typeof raw === 'string' ? raw : raw?.text || ''
+    const m = String(text).match(/\{[\s\S]*\}/)
+    const obj = JSON.parse(m?.[0] ?? String(text)) as { jawaban?: unknown }
     const arr = Array.isArray(obj.jawaban) ? obj.jawaban.map((x) => String(x).trim()).filter(Boolean) : []
     const uniq: string[] = []
     const seen = new Set<string>()
@@ -269,8 +271,9 @@ const aiMatchIdx = async (g: Game, text: string): Promise<number | undefined> =>
   const timer = setTimeout(() => ac.abort(), JUDGE_TIMEOUT)
   try {
     const raw = await askLLM([{ role: 'user', content: prompt }], [], undefined, ac.signal)
-    const m = String(raw).match(/\{[\s\S]*\}/)
-    const obj = JSON.parse(m?.[0] ?? String(raw)) as { index?: unknown }
+    const text = typeof raw === 'string' ? raw : raw?.text || ''
+    const m = String(text).match(/\{[\s\S]*\}/)
+    const obj = JSON.parse(m?.[0] ?? String(text)) as { index?: unknown }
     const idx = Number(obj.index)
     // jawaban ngaco/gak kebaca = belum ada verdict, bukan "salah"
     if (!Number.isInteger(idx)) return undefined
