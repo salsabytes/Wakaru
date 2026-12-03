@@ -4,7 +4,7 @@ import { readJson, register, saveJson } from '../disk.ts'
 
 const HISTORY_MAX = 40 // keep last N messages (20 user+assistant pairs)
 const HISTORY_TEXT_MAX = 24000 // rough text budget to avoid huge prompts
-const HISTORY_KEEP_RECENT = 6 // newest messages kept verbatim, older code gets compacted
+const HISTORY_KEEP_RECENT = 10 // keep recent turns intact for natural follow-ups
 const CODE_FENCE_RE = /```[^\n]*\n([\s\S]*?)```/g
 export const FILE_MEMORY_MAX = 4 // max files remembered across history/pending
 const SESSION_TTL = 6 * 60 * 60 * 1000 // 6h session TTL (also persisted)
