@@ -610,6 +610,7 @@ export default {
       finalText = await tx('aiEmpty')
     }
 
+    // Render image search results as a WhatsApp carousel when available.
     const cleanImages = (images || []).filter((im) => /^https?:\/\//i.test(String(im?.url || ''))).slice(0, 10)
     const waSafe = waText(finalText).replace(/!\[[^\]]*\]\([^)]+\)\n?/g, '').replace(/\n{3,}/g, '\n\n').trim()
     if (cleanImages.length) {

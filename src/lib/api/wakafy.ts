@@ -25,6 +25,7 @@ export type WakafyMedia = { type: 'video' | 'image' | 'audio'; buf: Buffer; url:
 export type WakafyLink = { type: WakafyMedia['type']; url: string }
 
 // Frames emitted by stream-capable ext plugins (ai-chat live=true).
+// Image hit returned by AI search-capable plugins.
 export interface WakafyImage { url: string; title?: string; page_url?: string; thumbnail_url?: string }
 export interface WakafyStreamEvent {
   delta?: string
@@ -153,6 +154,7 @@ export const wakafy = {
     let acc = ''
     let final = ''
     let err = ''
+    // Collect unique image results as they arrive in the stream.
     const images: WakafyImage[] = []
     const seen = new Set<string>()
     const pushImage = (img?: WakafyImage) => {

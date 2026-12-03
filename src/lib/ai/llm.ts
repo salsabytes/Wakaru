@@ -15,6 +15,7 @@ export type AiFileInput = { data: string; name?: string; mime?: string }
 export type ChatMsg = { role: string; content: string; files?: AiFileInput[] }
 export type FlatMsg = { role: string; content: string }
 export type AiImage = WakafyImage
+// Normalized LLM result so callers can handle text and media uniformly.
 export type AiResult = { text: string; images?: AiImage[] }
 
 // --- provider abstraction (groundwork, behavior-preserving default: wakafy) ---
