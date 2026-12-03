@@ -6,6 +6,7 @@ import { codegenFiles } from '../../../lib/ai/aiCodegen.ts'
 import { fileMime, fileNameOf } from '../../../lib/fileinfo.ts'
 import { tx } from '../../../lib/lang.ts'
 import { logger } from '../../../lib/logger.ts'
+import { fetchBuffer, UA } from '../../../lib/api/http.ts'
 import { sendRichParts } from '../../../lib/wa/richmsg.ts'
 import { clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
 import { handleMemoryIntent, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
@@ -611,32 +612,61 @@ export default {
     }
 
     // Render image search results as a WhatsApp carousel when available.
-    const cleanImages = (images || []).filter((im) => /^https?:\/\//i.test(String(im?.url || ''))).slice(0, 10)
+    const seenUrls = new Set<string>()
+    const cleanImages: AiImage[] = []
+    const imTitle = (im: AiImage, i: number) => im?.title || `Gambar ${i + 1}`
+    const pushImage = (url?: string, title?: string) => {
+      const u = String(url || '').trim().replace(/[)\].,]+$/, '')
+      if (!/^https?:\/\//i.test(u) || seenUrls.has(u)) return
+      seenUrls.add(u)
+      cleanImages.push({ url: u, ...(title ? { title: title.slice(0, 200) } : {}) })
+    }
+    for (const im of images || []) pushImage(im?.url, im?.title)
+    for (const m of String(finalText || '').matchAll(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) pushImage(m[2], m[1])
+    for (const m of String(finalText || '').matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+      const u = m[0]
+      if (/images\.openai\.com|oaidalle|cdn\.openai|pbs\.twimg|pinimg|wikimedia|googleusercontent|unsplash|pexels|staticflickr/i.test(u) || /\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(u)) pushImage(u)
+    }
+    const limitedImages = cleanImages.slice(0, 10)
     let waSafe = waText(finalText)
-      .replace(/!\[[^\]]*\]\([^)]+\)\n?/g, '')
+      .replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '$1')
       .replace(/^\s*!\S.*$/gm, '')
-    for (const im of cleanImages) {
+    for (const im of limitedImages) {
       const u = String(im.url || '').trim()
       if (u) waSafe = waSafe.split(u).join('')
     }
     waSafe = waSafe
+      .replace(/https?:\/\/\S*images\.openai\.com\S*/gi, '')
       .replace(/https?:\/\/\S+\.(?:png|jpe?g|gif|webp)(?:\?\S*)?/gi, '')
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
-    if (cleanImages.length) {
-      const desc = waSafe.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean)
-      const cards = cleanImages.map((im, i) => ({
+    if (limitedImages.length) {
+      const desc = waSafe.split(/\n{2,}/).map((s) => s.replace(/^\s*[\d.)-]+\s*/, '').trim()).filter(Boolean)
+      const cards = limitedImages.map((im, i) => ({
         image: im.url,
         body: (desc[i] || desc[0] || im.title || `Gambar ${i + 1}`).slice(0, 300),
-        footer: `Gambar ${i + 1}/${cleanImages.length}`,
+        footer: `Gambar ${i + 1}/${limitedImages.length}`,
         buttons: [{ text: 'Buka', url: im.url }],
       }))
       try {
+        if (cards.length === 1) {
+          await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cards[0].body)
+          return
+        }
         await sendCarousel(ctx.sock, ctx.chat, { text: (desc[0] || 'Hasil gambar').slice(0, 1024), cards })
         return
       } catch (err) {
-        logger.warn('ai image carousel failed, text fallback:', err)
+        logger.warn('ai image carousel failed, fallback to images:', err)
+        try {
+          for (let i = 0; i < limitedImages.length; i++) {
+            const cap = i === 0 ? waSafe.slice(0, 1024) : (desc[i] || imTitle(limitedImages[i], i))
+            await ctx.sendImage(await fetchBuffer(limitedImages[i].url, { headers: { 'User-Agent': UA } }), cap)
+          }
+          return
+        } catch (e2) {
+          logger.warn('ai image fallback failed:', e2)
+        }
       }
     }
 
