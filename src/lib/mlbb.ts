@@ -82,6 +82,7 @@ export interface MlbbProfile {
 
 export interface MlbbHero {
   heroId: number
+  heroName?: string
   matches: number
   wins: number
   skinId: number
@@ -92,6 +93,7 @@ export interface MlbbMatchDetail {
   camp: number
   position: number
   heroId: number
+  heroName?: string
   equipment: number[]
   kills: number
   deaths: number
@@ -193,6 +195,10 @@ const unixDate = (sec: number | undefined): string | undefined =>
 // Trim null/undefined safely so the formatter never prints "null".
 const clean = (value: string | null | undefined): string => String(value ?? '').trim()
 
+// Prefer the plugin's hero name; older responses fall back to the numeric id.
+const heroLabel = (hero: { heroId: number; heroName?: string }): string =>
+  clean(hero.heroName) || `Hero ${hero.heroId}`
+
 // Human-readable summary for WhatsApp. Tolerates partial responses: a failed
 // profile still shows stats, and vice versa.
 export const formatMlbb = (result: MlbbResult): string => {
@@ -275,7 +281,7 @@ export const formatMlbb = (result: MlbbResult): string => {
     if (heroes.length) {
       lines.push('──────────────────', '🦸 *TOP HERO*')
       for (const h of heroes) {
-        lines.push(`• Hero ${h.heroId} — ${num(h.matches)} match · ${pct(h.wins, h.matches)}% WR`)
+        lines.push(`• ${heroLabel(h)} — ${num(h.matches)} match · ${pct(h.wins, h.matches)}% WR`)
       }
     }
 
@@ -287,7 +293,7 @@ export const formatMlbb = (result: MlbbResult): string => {
         const d = m.detail
         const win = d.camp === m.winCamp
         lines.push(
-          `• ${win ? '✅ W' : '❌ L'} Hero ${d.heroId} · ${num(d.kills)}/${num(d.deaths)}/${num(d.assists)} · ${fmtDur(m.duration)}${unixDate(m.time) ? ` · ${unixDate(m.time)}` : ''}`,
+          `• ${win ? '✅ W' : '❌ L'} ${heroLabel(d)} · ${num(d.kills)}/${num(d.deaths)}/${num(d.assists)} · ${fmtDur(m.duration)}${unixDate(m.time) ? ` · ${unixDate(m.time)}` : ''}`,
         )
       }
     }

@@ -93,7 +93,8 @@ const result: MlbbResult = {
     beSupport: 0,
     profile: null as never,
     heroes: [
-      { heroId: 1, matches: 310, wins: 185, skinId: 1012, skinSource: 0 },
+      { heroId: 1, heroName: 'Miya', matches: 310, wins: 185, skinId: 1012, skinSource: 0 },
+      // No heroName: the formatter must fall back to the numeric id.
       { heroId: 2, matches: 66, wins: 38, skinId: 610261, skinSource: 0 },
     ],
     matches: [
@@ -108,6 +109,7 @@ const result: MlbbResult = {
           camp: 2,
           position: 3,
           heroId: 55,
+          heroName: 'Angela',
           equipment: [],
           kills: 0,
           deaths: 1,
@@ -131,8 +133,9 @@ test('formatMlbb renders profile, career, and recent matches', () => {
   assert.match(text, /Mythical Honor/)
   assert.match(text, /Match 18,841/)
   assert.match(text, /53\.1%/) // win rate computed from wins/total matches
-  assert.match(text, /Hero 1 — 310 match · 59\.7% WR/)
-  assert.match(text, /✅ W Hero 55 · 0\/1\/18/)
+  assert.match(text, /Miya — 310 match · 59\.7% WR/)
+  assert.match(text, /Hero 2 — 66 match/)
+  assert.match(text, /✅ W Angela · 0\/1\/18/)
 })
 
 test('formatMlbb reports a missing account without throwing', () => {
