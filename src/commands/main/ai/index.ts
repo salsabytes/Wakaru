@@ -660,17 +660,27 @@ export default {
       .trim()
     if (limitedImages.length) {
       const lines = waSafe.split('\n').map((l) => l.trim()).filter(Boolean)
-      const numbered: Array<{ n: number; text: string }> = []
+
+      // Group numbered results: "1. Title" starts an item, next lines become its description.
+      const items: Array<{ n: number; title: string; body: string }> = []
       for (const l of lines) {
         const m = /^(?:[*_~`]*\s*)?(\d+)[.)\-:]\s*(.+)$/.exec(l)
-        if (m) numbered.push({ n: Number(m[1]), text: m[2].replace(/[*_~`]/g, '').trim() })
+        if (m) {
+          items.push({ n: Number(m[1]), title: m[2].replace(/[*_~`]/g, '').trim(), body: '' })
+        } else if (items.length && !/^(?:hasil|berikut|ini|here)/i.test(l)) {
+          // Keep explanation lines attached to the current item (this was the missing piece).
+          items[items.length - 1].body += (items[items.length - 1].body ? '\n' : '') + l.replace(/[*_~`]/g, '').trim()
+        }
       }
-      const byN = new Map(numbered.map((x) => [x.n, x.text]))
-      const seq = numbered.map((x) => x.text)
+
+      const byN = new Map(items.map((x) => [x.n, x]))
       const fallbackDesc = waSafe.split(/\n{2,}/).map((s) => s.replace(/^\s*[\d.)-]+\s*/, '').trim()).filter(Boolean)
       const cards = limitedImages.map((im, i) => {
-        const title = byN.get(i + 1) || seq[i] || im.title || `Gambar ${i + 1}`
-        const body = (byN.get(i + 1) || seq[i] || fallbackDesc[i] || im.title || `Gambar ${i + 1}`).slice(0, 300)
+        const it = byN.get(i + 1) || items[i]
+        const title = it?.title || im.title || fallbackDesc[i]?.split('\n')[0] || `Gambar ${i + 1}`
+        // Prefer the full description; fall back to title so the card is never empty.
+        const desc = it?.body || fallbackDesc[i] || it?.title || im.title || `Gambar ${i + 1}`
+        const body = (desc || title).slice(0, 1000)
         return {
           image: im.url,
           title: title.slice(0, 80),
@@ -679,10 +689,13 @@ export default {
           buttons: [{ text: 'Buka', url: im.url }],
         }
       })
+
       const header = (lines.find((l) => !/^(?:[*_~`]*\s*)?\d+[.)\-:]/.test(l) && l.length < 120) || 'Hasil gambar').slice(0, 1024)
       try {
         if (cards.length === 1) {
-          await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cards[0].body)
+          // Single image: send the image with the explanation as caption.
+          const cap = [header !== 'Hasil gambar' ? header : '', cards[0].body].filter(Boolean).join('\n\n').slice(0, 1024)
+          await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cap || cards[0].title)
           return
         }
         await sendCarousel(ctx.sock, ctx.chat, { text: header, cards })
@@ -690,8 +703,9 @@ export default {
       } catch (err) {
         logger.warn('ai image carousel failed, fallback to images:', err)
         try {
+          // Fallback: send images one by one, each carrying its own explanation.
           for (let i = 0; i < limitedImages.length; i++) {
-            const cap = i === 0 ? `${header}\n\n${cards[i].body}`.slice(0, 1024) : cards[i].body
+            const cap = i === 0 ? `${header}\n\n${cards[i].body}`.slice(0, 1024) : cards[i].body.slice(0, 1024)
             await ctx.sendImage(await fetchBuffer(limitedImages[i].url, { headers: { 'User-Agent': UA } }), cap)
           }
           return
