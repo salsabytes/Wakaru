@@ -612,7 +612,7 @@ export default {
       finalText = await tx('aiEmpty')
     }
 
-    // Render image search results as a WhatsApp carousel when available.
+    // Render image-search results (carousel/cards) when the user asked to find images.
     const collectImages = (text: string, imgs?: AiImage[], allowLoose = false): AiImage[] => {
       const seenUrls = new Set<string>()
       const out: AiImage[] = []
@@ -633,7 +633,9 @@ export default {
       }
       return out.slice(0, 10)
     }
-    // "Find/search/show me images" intent. Plain mentions like "ini gambar apa" should NOT trigger this.
+
+    // True only for "find/show me images" requests.
+    // Plain questions like "ini gambar apa ya?" must stay in normal chat mode.
     const wantsImages = /\b(?:cari(?:in|kan)?|pilih(?:kan)?|carikan|minta|kasih|beri(?:kan)?|kirimin?|tampilin|tampilkan|send|find|search|show)\b[\s\S]{0,40}\b(?:gambar|foto|wallpaper|image|photo|picture|pict|pinterest)\b|\b(?:gambar|foto|wallpaper|image|photo|picture|pict|pinterest)\b[\s\S]{0,20}\b(?:dong|pls|please|cari(?:in|kan)?)\b|\b(?:wallpaper|pinterest)\b/i.test(query)
     let limitedImages = collectImages(finalText, images, wantsImages)
     if (!limitedImages.length && wantsImages && finalText && !finalText.startsWith('?')) {
@@ -649,7 +651,8 @@ export default {
         logger.warn('ai image retry failed:', err)
       }
     }
-    // Only switch to carousel/image-result layout for explicit image-search requests.
+
+    // Gate: only real image-search results use the carousel/image layout.
     const imageResultMode = wantsImages && limitedImages.length > 0
     let waSafe = waText(finalText)
     if (imageResultMode) {
@@ -703,20 +706,27 @@ export default {
       const header = (lines.find((l) => !/^(?:[*_~`]*\s*)?\d+[.)\-:]/.test(l) && l.length < 120) || 'Hasil gambar').slice(0, 1024)
       try {
         if (cards.length === 1) {
-          // Single image: caption carries the full explanation.
-          await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), fullText.slice(0, 1024) || cards[0].title)
+          // Single image: keep the full explanation (caption limit is small, so split when needed).
+          if (fullText.length > 1024) {
+            await ctx.reply(fullText)
+            await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cards[0].title)
+          } else {
+            await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), fullText || cards[0].title)
+          }
           return
         }
-        // Multiple images: carousel message carries the full explanation; cards keep short labels.
-        await sendCarousel(ctx.sock, ctx.chat, { text: fullText || header, cards })
+        // Multiple images: send the full explanation first, then the image cards.
+        // This keeps the explanation intact (carousel body limits can truncate).
+        if (fullText) await ctx.reply(fullText)
+        await sendCarousel(ctx.sock, ctx.chat, { text: header, cards })
         return
       } catch (err) {
         logger.warn('ai image carousel failed, fallback to images:', err)
         try {
-          // Fallback: first image gets the full explanation, rest get a short label.
+          // Fallback: send the full explanation once, then the images (no split explanation).
+          if (fullText) await ctx.reply(fullText)
           for (let i = 0; i < limitedImages.length; i++) {
-            const cap = i === 0 ? fullText.slice(0, 1024) : (cards[i].body || cards[i].title).slice(0, 1024)
-            await ctx.sendImage(await fetchBuffer(limitedImages[i].url, { headers: { 'User-Agent': UA } }), cap)
+            await ctx.sendImage(await fetchBuffer(limitedImages[i].url, { headers: { 'User-Agent': UA } }), (cards[i].title || `Gambar ${i + 1}`).slice(0, 1024))
           }
           return
         } catch (e2) {
