@@ -613,7 +613,7 @@ export default {
     }
 
     // Render image search results as a WhatsApp carousel when available.
-    const collectImages = (text: string, imgs?: AiImage[]): AiImage[] => {
+    const collectImages = (text: string, imgs?: AiImage[], allowLoose = false): AiImage[] => {
       const seenUrls = new Set<string>()
       const out: AiImage[] = []
       const push = (url?: string, title?: string) => {
@@ -624,14 +624,18 @@ export default {
       }
       for (const im of imgs || []) push(im?.url, im?.title)
       for (const m of String(text || '').matchAll(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) push(m[2], m[1])
-      for (const m of String(text || '').matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
-        const u = m[0]
-        if (/images\.openai\.com|oaidalle|cdn\.openai|pbs\.twimg|pinimg|wikimedia|googleusercontent|unsplash|pexels|staticflickr/i.test(u) || /\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(u)) push(u)
+      // Only scrape plain image URLs for explicit image-search flows.
+      if (allowLoose) {
+        for (const m of String(text || '').matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+          const u = m[0]
+          if (/images\.openai\.com|oaidalle|cdn\.openai|pbs\.twimg|pinimg|wikimedia|googleusercontent|unsplash|pexels|staticflickr/i.test(u) || /\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(u)) push(u)
+        }
       }
       return out.slice(0, 10)
     }
-    let limitedImages = collectImages(finalText, images)
-    const wantsImages = /\b(cari(?:in|kan)?|pilih(?:kan)?|carikan|gambar|foto|wallpaper|image|photo|picture|pinterest)\b/i.test(query)
+    // "Find/search/show me images" intent. Plain mentions like "ini gambar apa" should NOT trigger this.
+    const wantsImages = /\b(?:cari(?:in|kan)?|pilih(?:kan)?|carikan|minta|kasih|beri(?:kan)?|kirimin?|tampilin|tampilkan|send|find|search|show)\b[\s\S]{0,40}\b(?:gambar|foto|wallpaper|image|photo|picture|pict|pinterest)\b|\b(?:gambar|foto|wallpaper|image|photo|picture|pict|pinterest)\b[\s\S]{0,20}\b(?:dong|pls|please|cari(?:in|kan)?)\b|\b(?:wallpaper|pinterest)\b/i.test(query)
+    let limitedImages = collectImages(finalText, images, wantsImages)
     if (!limitedImages.length && wantsImages && finalText && !finalText.startsWith('?')) {
       try {
         const retry = await askLLM([{ role: 'user', content: `${query}\n\nWajib kirim hasil dengan URL gambar langsung yang valid. Format tiap item:\n1. Judul\n![Judul](https://...)\nDeskripsi singkat\n\nJangan pakai placeholder, jangan kosong.` }], [])
@@ -639,36 +643,41 @@ export default {
         if (rt) {
           finalText = rt
           if (Array.isArray(retry.images) && retry.images.length) images = retry.images
-          limitedImages = collectImages(finalText, images)
+          limitedImages = collectImages(finalText, images, true)
         }
       } catch (err) {
         logger.warn('ai image retry failed:', err)
       }
     }
+    // Only switch to carousel/image-result layout for explicit image-search requests.
+    const imageResultMode = wantsImages && limitedImages.length > 0
     let waSafe = waText(finalText)
-      .replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '$1')
-      .replace(/^\s*!\S.*$/gm, '')
-    for (const im of limitedImages) {
-      const u = String(im.url || '').trim()
-      if (u) waSafe = waSafe.split(u).join('')
+    if (imageResultMode) {
+      // Image-search mode: strip image URLs/markdown from the text, keep the explanation.
+      waSafe = waSafe.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '$1')
+        .replace(/^\s*!\S.*$/gm, '')
+      for (const im of limitedImages) {
+        const u = String(im.url || '').trim()
+        if (u) waSafe = waSafe.split(u).join('')
+      }
+      waSafe = waSafe
+        .replace(/https?:\/\/\S*images\.openai\.com\S*/gi, '')
+        .replace(/https?:\/\/\S+\.(?:png|jpe?g|gif|webp)(?:\?\S*)?/gi, '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
     }
-    waSafe = waSafe
-      .replace(/https?:\/\/\S*images\.openai\.com\S*/gi, '')
-      .replace(/https?:\/\/\S+\.(?:png|jpe?g|gif|webp)(?:\?\S*)?/gi, '')
-      .replace(/[ \t]+\n/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim()
-    if (limitedImages.length) {
+
+    if (imageResultMode && limitedImages.length) {
       const lines = waSafe.split('\n').map((l) => l.trim()).filter(Boolean)
 
-      // Group numbered results: "1. Title" starts an item, next lines become its description.
+      // Pick a short per-item label for cards (title only). The full explanation stays in the main text.
       const items: Array<{ n: number; title: string; body: string }> = []
       for (const l of lines) {
         const m = /^(?:[*_~`]*\s*)?(\d+)[.)\-:]\s*(.+)$/.exec(l)
         if (m) {
           items.push({ n: Number(m[1]), title: m[2].replace(/[*_~`]/g, '').trim(), body: '' })
         } else if (items.length && !/^(?:hasil|berikut|ini|here)/i.test(l)) {
-          // Keep explanation lines attached to the current item (this was the missing piece).
           items[items.length - 1].body += (items[items.length - 1].body ? '\n' : '') + l.replace(/[*_~`]/g, '').trim()
         }
       }
@@ -678,34 +687,35 @@ export default {
       const cards = limitedImages.map((im, i) => {
         const it = byN.get(i + 1) || items[i]
         const title = it?.title || im.title || fallbackDesc[i]?.split('\n')[0] || `Gambar ${i + 1}`
-        // Prefer the full description; fall back to title so the card is never empty.
-        const desc = it?.body || fallbackDesc[i] || it?.title || im.title || `Gambar ${i + 1}`
-        const body = (desc || title).slice(0, 1000)
+        const short = (it?.body || '').split('\n')[0]?.trim()
         return {
           image: im.url,
           title: title.slice(0, 80),
-          body,
+          // Keep card text short; the complete explanation is sent as the main message/caption.
+          body: (short || title).slice(0, 300),
           footer: `Gambar ${i + 1}/${limitedImages.length}`,
           buttons: [{ text: 'Buka', url: im.url }],
         }
       })
 
+      // Full explanation for the user (not just a title). This is the "sampai akhir" part.
+      const fullText = waSafe.slice(0, 4000).trim()
       const header = (lines.find((l) => !/^(?:[*_~`]*\s*)?\d+[.)\-:]/.test(l) && l.length < 120) || 'Hasil gambar').slice(0, 1024)
       try {
         if (cards.length === 1) {
-          // Single image: send the image with the explanation as caption.
-          const cap = [header !== 'Hasil gambar' ? header : '', cards[0].body].filter(Boolean).join('\n\n').slice(0, 1024)
-          await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cap || cards[0].title)
+          // Single image: caption carries the full explanation.
+          await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), fullText.slice(0, 1024) || cards[0].title)
           return
         }
-        await sendCarousel(ctx.sock, ctx.chat, { text: header, cards })
+        // Multiple images: carousel message carries the full explanation; cards keep short labels.
+        await sendCarousel(ctx.sock, ctx.chat, { text: fullText || header, cards })
         return
       } catch (err) {
         logger.warn('ai image carousel failed, fallback to images:', err)
         try {
-          // Fallback: send images one by one, each carrying its own explanation.
+          // Fallback: first image gets the full explanation, rest get a short label.
           for (let i = 0; i < limitedImages.length; i++) {
-            const cap = i === 0 ? `${header}\n\n${cards[i].body}`.slice(0, 1024) : cards[i].body.slice(0, 1024)
+            const cap = i === 0 ? fullText.slice(0, 1024) : (cards[i].body || cards[i].title).slice(0, 1024)
             await ctx.sendImage(await fetchBuffer(limitedImages[i].url, { headers: { 'User-Agent': UA } }), cap)
           }
           return
