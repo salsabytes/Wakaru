@@ -31,12 +31,19 @@ export const waText = (s: string): string => {
   let out = String(s ?? '')
   out = out.replace(/\r\n/g, '\n')
   out = out.replace(/^#{1,6}\s+(.+)$/gm, '*$1*')
+  // Handle image markdown first.
+  // Otherwise "![alt](url)" gets parsed as a normal link and leaks as "!alt url".
+  out = out.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)\s*/g, (_m, alt: string) => {
+    const a = String(alt || '').trim()
+    return a ? `${a}\n` : ''
+  })
   out = out.replace(/\[(.+?)\]\((https?:[^)\s]+)\)/g, '$1 $2')
   out = out.replace(/\*\*(.+?)\*\*/g, '*$1*')
   out = out.replace(/__(.+?)__/g, '*$1*')
   out = out.replace(/^\s*[*+-]\s+/gm, '- ')
   out = out.replace(/`([^`\n]+)`/g, '$1')
   out = out.replace(/^(-{3,}|\*{3,}|_{3,})$/gm, '')
+  out = out.replace(/[ \t]+\n/g, '\n')
   out = out.replace(/\n{3,}/g, '\n\n')
   return out.trim()
 }

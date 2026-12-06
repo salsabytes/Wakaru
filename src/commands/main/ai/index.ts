@@ -612,30 +612,65 @@ export default {
       finalText = await tx('aiEmpty')
     }
 
-    // Render image-search results (carousel/cards) when the user asked to find images.
+    // Render image results.
+    // Two modes below: explicit image search, or illustrations inside a normal answer.
+    const isImageUrl = (u: string) =>
+      /images\.openai\.com|oaidalle|cdn\.openai|pbs\.twimg|pinimg|wikimedia|googleusercontent|unsplash|pexels|staticflickr/i.test(u) || /\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(u)
+    const cleanUrl = (u: string) => String(u || '').trim().replace(/[)\].,>]+$/, '')
     const collectImages = (text: string, imgs?: AiImage[], allowLoose = false): AiImage[] => {
       const seenUrls = new Set<string>()
       const out: AiImage[] = []
       const push = (url?: string, title?: string) => {
-        const u = String(url || '').trim().replace(/[)\].,]+$/, '')
+        const u = cleanUrl(url || '')
         if (!/^https?:\/\//i.test(u) || seenUrls.has(u)) return
         seenUrls.add(u)
         out.push({ url: u, ...(title ? { title: title.slice(0, 200) } : {}) })
       }
       for (const im of imgs || []) push(im?.url, im?.title)
       for (const m of String(text || '').matchAll(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) push(m[2], m[1])
-      // Only scrape plain image URLs for explicit image-search flows.
       if (allowLoose) {
         for (const m of String(text || '').matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
-          const u = m[0]
-          if (/images\.openai\.com|oaidalle|cdn\.openai|pbs\.twimg|pinimg|wikimedia|googleusercontent|unsplash|pexels|staticflickr/i.test(u) || /\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(u)) push(u)
+          const u = cleanUrl(m[0])
+          if (isImageUrl(u)) push(u)
         }
       }
       return out.slice(0, 10)
     }
 
+    type ImgHit = { url: string; title?: string; section?: number }
+    const collectIllustrations = (text: string, imgs?: AiImage[]): ImgHit[] => {
+      const seen = new Set<string>()
+      const out: ImgHit[] = []
+      let section = 0
+      const push = (url?: string, title?: string) => {
+        const u = cleanUrl(url || '')
+        if (!/^https?:\/\//i.test(u) || !isImageUrl(u) || seen.has(u)) return
+        seen.add(u)
+        // Keep the section number so we can attach the image to the matching point.
+        out.push({ url: u, ...(title ? { title: title.slice(0, 200) } : {}), ...(section ? { section } : {}) })
+      }
+      // Scan line by line so an image belongs to the numbered point it sits under.
+      for (const line of String(text || '').split('\n')) {
+        const nm = /^(?:[*_~`>\s]*)?(\d+)[.)]\s+/.exec(line)
+        if (nm) section = Number(nm[1])
+        for (const m of line.matchAll(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) push(m[2], m[1])
+        for (const m of line.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+          const u = cleanUrl(m[0])
+          // Skip the same URL when it was already captured as markdown image syntax.
+          if (isImageUrl(u) && !line.includes(`](${u}`)) push(u)
+        }
+      }
+      // Extra structured images from the provider have no section, so they stay generic.
+      for (const im of imgs || []) {
+        const u = cleanUrl(im?.url || '')
+        if (!/^https?:\/\//i.test(u) || !isImageUrl(u) || seen.has(u)) continue
+        seen.add(u)
+        out.push({ url: u, ...(im?.title ? { title: im.title.slice(0, 200) } : {}) })
+      }
+      return out.slice(0, 10)
+    }
+
     // True only for "find/show me images" requests.
-    // Plain questions like "ini gambar apa ya?" must stay in normal chat mode.
     const wantsImages = /\b(?:cari(?:in|kan)?|pilih(?:kan)?|carikan|minta|kasih|beri(?:kan)?|kirimin?|tampilin|tampilkan|send|find|search|show)\b[\s\S]{0,40}\b(?:gambar|foto|wallpaper|image|photo|picture|pict|pinterest)\b|\b(?:gambar|foto|wallpaper|image|photo|picture|pict|pinterest)\b[\s\S]{0,20}\b(?:dong|pls|please|cari(?:in|kan)?)\b|\b(?:wallpaper|pinterest)\b/i.test(query)
     let limitedImages = collectImages(finalText, images, wantsImages)
     if (!limitedImages.length && wantsImages && finalText && !finalText.startsWith('?')) {
@@ -652,17 +687,18 @@ export default {
       }
     }
 
-    // Gate: only real image-search results use the carousel/image layout.
-    const imageResultMode = wantsImages && limitedImages.length > 0
+    // Pick one render path so we don't mix "search results" with inline illustrations.
+    const searchMode = wantsImages && limitedImages.length > 0
+    const illustrationHits = !searchMode ? collectIllustrations(finalText, images) : []
+    const illustrationMode = !searchMode && illustrationHits.length > 0
+    const imageResultMode = searchMode || illustrationMode
+
     let waSafe = waText(finalText)
     if (imageResultMode) {
-      // Image-search mode: strip image URLs/markdown from the text, keep the explanation.
-      waSafe = waSafe.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '$1')
-        .replace(/^\s*!\S.*$/gm, '')
-      for (const im of limitedImages) {
-        const u = String(im.url || '').trim()
-        if (u) waSafe = waSafe.split(u).join('')
-      }
+      // Remove image markdown/URLs from the text body; the images are sent separately.
+      const stripUrls = (searchMode ? limitedImages : illustrationHits).map((im) => im.url)
+      waSafe = waSafe.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '$1').replace(/^\s*!\S.*$/gm, '')
+      for (const u of stripUrls) { if (u) waSafe = waSafe.split(u).join('') }
       waSafe = waSafe
         .replace(/https?:\/\/\S*images\.openai\.com\S*/gi, '')
         .replace(/https?:\/\/\S+\.(?:png|jpe?g|gif|webp)(?:\?\S*)?/gi, '')
@@ -671,7 +707,7 @@ export default {
         .trim()
     }
 
-    if (imageResultMode && limitedImages.length) {
+    if (searchMode && limitedImages.length) {
       const lines = waSafe.split('\n').map((l) => l.trim()).filter(Boolean)
 
       // Pick a short per-item label for cards (title only). The full explanation stays in the main text.
@@ -735,6 +771,38 @@ export default {
       }
     }
 
+
+    if (illustrationMode && illustrationHits.length) {
+      const lines = waSafe.split('\n').map((l) => l.trim()).filter(Boolean)
+      // Rebuild the numbered points so each image card can carry the right explanation.
+      const items: Array<{ n: number; title: string; body: string }> = []
+      for (const l of lines) {
+        const m = /^(?:[*_~`]*\s*)?(\d+)[.)\-:]\s*(.+)$/.exec(l)
+        if (m) items.push({ n: Number(m[1]), title: m[2].replace(/[*_~`]/g, '').trim(), body: '' })
+        else if (items.length && !/^(?:hasil|berikut|ini|here)/i.test(l)) items[items.length - 1].body += (items[items.length - 1].body ? '\n' : '') + l.replace(/[*_~`]/g, '').trim()
+      }
+      const byN = new Map(items.map((x) => [x.n, x]))
+      // Prefer images that map to a real point; drop loose ones to avoid random cards.
+      const mapped = illustrationHits.filter((im) => im.section && byN.has(im.section))
+      const cards = (mapped.length ? mapped : illustrationHits).map((im, i) => {
+        const it = im.section ? byN.get(im.section) : undefined
+        const title = it ? `${it.n}. ${it.title}` : (im.title || `Ilustrasi ${i + 1}`)
+        const body = (it?.body || im.title || it?.title || 'Ilustrasi').split('\n')[0].trim()
+        return { image: im.url, title: title.slice(0, 80), body: body.slice(0, 300), footer: it ? `Poin ${it.n}` : `Ilustrasi ${i + 1}/${illustrationHits.length}`, buttons: [{ text: 'Buka sumber', url: im.url }] }
+      })
+      const fullText = waSafe.slice(0, 4000).trim()
+      try {
+        // Send the full explanation first, then the illustrations.
+        // WhatsApp can't place images inline inside one text bubble.
+        if (fullText) await ctx.reply(fullText)
+        if (cards.length === 1) await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cards[0].title)
+        else await sendCarousel(ctx.sock, ctx.chat, { text: (lines[0] || 'Ilustrasi').slice(0, 1024), cards })
+        return
+      } catch (err) {
+        logger.warn('ai illustration send failed, fallback to images:', err)
+        try { for (const c of cards) await ctx.sendImage(await fetchBuffer(c.image, { headers: { 'User-Agent': UA } }), c.title.slice(0, 1024)); return } catch (e2) { logger.warn('ai illustration fallback failed:', e2) }
+      }
+    }
     if (!waSafe.trim()) return
     const parts = parseRich(waSafe)
     if (hasRich(parts)) {
