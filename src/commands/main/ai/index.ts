@@ -707,6 +707,14 @@ export default {
         .trim()
     }
 
+    const sendBody = async (text: string) => {
+      const parts = parseRich(text)
+      if (hasRich(parts)) {
+        try { await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' }); return } catch { await ctx.reply(waText(richToText(parts))); return }
+      }
+      await ctx.reply(text)
+    }
+
     if (searchMode && limitedImages.length) {
       const lines = waSafe.split('\n').map((l) => l.trim()).filter(Boolean)
 
@@ -744,7 +752,7 @@ export default {
         if (cards.length === 1) {
           // Single image: keep the full explanation (caption limit is small, so split when needed).
           if (fullText.length > 1024) {
-            await ctx.reply(fullText)
+            await sendBody(fullText)
             await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cards[0].title)
           } else {
             await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), fullText || cards[0].title)
@@ -753,14 +761,14 @@ export default {
         }
         // Multiple images: send the full explanation first, then the image cards.
         // This keeps the explanation intact (carousel body limits can truncate).
-        if (fullText) await ctx.reply(fullText)
+        if (fullText) await sendBody(fullText)
         await sendCarousel(ctx.sock, ctx.chat, { text: header, cards })
         return
       } catch (err) {
         logger.warn('ai image carousel failed, fallback to images:', err)
         try {
           // Fallback: send the full explanation once, then the images (no split explanation).
-          if (fullText) await ctx.reply(fullText)
+          if (fullText) await sendBody(fullText)
           for (let i = 0; i < limitedImages.length; i++) {
             await ctx.sendImage(await fetchBuffer(limitedImages[i].url, { headers: { 'User-Agent': UA } }), (cards[i].title || `Gambar ${i + 1}`).slice(0, 1024))
           }
@@ -791,10 +799,17 @@ export default {
         return { image: im.url, title: title.slice(0, 80), body: body.slice(0, 300), footer: it ? `Poin ${it.n}` : `Ilustrasi ${i + 1}/${illustrationHits.length}`, buttons: [{ text: 'Buka sumber', url: im.url }] }
       })
       const fullText = waSafe.slice(0, 4000).trim()
+      const sendBody = async (text: string) => {
+        const parts = parseRich(text)
+        if (hasRich(parts)) {
+          try { await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' }); return } catch { await ctx.reply(waText(richToText(parts))); return }
+        }
+        await ctx.reply(text)
+      }
       try {
         // Send the full explanation first, then the illustrations.
         // WhatsApp can't place images inline inside one text bubble.
-        if (fullText) await ctx.reply(fullText)
+        if (fullText) await sendBody(fullText)
         if (cards.length === 1) await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cards[0].title)
         else await sendCarousel(ctx.sock, ctx.chat, { text: (lines[0] || 'Ilustrasi').slice(0, 1024), cards })
         return
