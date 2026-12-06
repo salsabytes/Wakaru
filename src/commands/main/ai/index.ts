@@ -642,9 +642,10 @@ export default {
       const seen = new Set<string>()
       const out: ImgHit[] = []
       let section = 0
-      const push = (url?: string, title?: string) => {
+      const push = (url?: string, title?: string, trusted = false) => {
         const u = cleanUrl(url || '')
-        if (!/^https?:\/\//i.test(u) || !isImageUrl(u) || seen.has(u)) return
+        // Markdown/provider image URLs are trusted; loose plain URLs must look like images.
+        if (!/^https?:\/\//i.test(u) || seen.has(u) || (!trusted && !isImageUrl(u))) return
         seen.add(u)
         // Keep the section number so we can attach the image to the matching point.
         out.push({ url: u, ...(title ? { title: title.slice(0, 200) } : {}), ...(section ? { section } : {}) })
@@ -653,7 +654,7 @@ export default {
       for (const line of String(text || '').split('\n')) {
         const nm = /^(?:[*_~`>\s]*)?(\d+)[.)]\s+/.exec(line)
         if (nm) section = Number(nm[1])
-        for (const m of line.matchAll(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) push(m[2], m[1])
+        for (const m of line.matchAll(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) push(m[2], m[1], true)
         for (const m of line.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
           const u = cleanUrl(m[0])
           // Skip the same URL when it was already captured as markdown image syntax.
@@ -661,12 +662,7 @@ export default {
         }
       }
       // Extra structured images from the provider have no section, so they stay generic.
-      for (const im of imgs || []) {
-        const u = cleanUrl(im?.url || '')
-        if (!/^https?:\/\//i.test(u) || !isImageUrl(u) || seen.has(u)) continue
-        seen.add(u)
-        out.push({ url: u, ...(im?.title ? { title: im.title.slice(0, 200) } : {}) })
-      }
+      for (const im of imgs || []) push(im?.url, im?.title, true)
       return out.slice(0, 10)
     }
 
@@ -792,30 +788,47 @@ export default {
       const byN = new Map(items.map((x) => [x.n, x]))
       // Prefer images that map to a real point; drop loose ones to avoid random cards.
       const mapped = illustrationHits.filter((im) => im.section && byN.has(im.section))
-      const cards = (mapped.length ? mapped : illustrationHits).map((im, i) => {
+      const planned = (mapped.length ? mapped : illustrationHits).map((im, i) => {
         const it = im.section ? byN.get(im.section) : undefined
         const title = it ? `${it.n}. ${it.title}` : (im.title || `Ilustrasi ${i + 1}`)
         const body = (it?.body || im.title || it?.title || 'Ilustrasi').split('\n')[0].trim()
         return { image: im.url, title: title.slice(0, 80), body: body.slice(0, 300), footer: it ? `Poin ${it.n}` : `Ilustrasi ${i + 1}/${illustrationHits.length}`, buttons: [{ text: 'Buka sumber', url: im.url }] }
       })
       const fullText = waSafe.slice(0, 4000).trim()
-      const sendBody = async (text: string) => {
-        const parts = parseRich(text)
-        if (hasRich(parts)) {
-          try { await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' }); return } catch { await ctx.reply(waText(richToText(parts))); return }
+      // Send the full explanation first, then the illustrations.
+      // WhatsApp can't place images inline inside one text bubble.
+      if (fullText) await sendBody(fullText)
+
+      // Download first so carousel/upload doesn't depend on WhatsApp fetching remote URLs.
+      const resolved = (await Promise.all(planned.map(async (c) => {
+        try { return { ...c, buf: await fetchBuffer(c.image, { headers: { 'User-Agent': UA } }) } }
+        catch (err) { logger.warn('ai illustration download failed:', err); return null }
+      }))).filter((c): c is (typeof planned[number] & { buf: Buffer }) => !!c && c.buf.length > 0)
+      const cards = resolved.map(({ buf, ...c }) => ({ ...c, image: buf as string | Buffer }))
+
+      if (!cards.length) {
+        // Last resort: let WhatsApp fetch the original URLs directly.
+        for (const c of planned) {
+          try { await ctx.sock.sendMessage(ctx.chat, { image: { url: c.image }, caption: c.title.slice(0, 1024) }) }
+          catch (err) { logger.warn('ai illustration url fallback failed:', err) }
         }
-        await ctx.reply(text)
+        return
       }
+
       try {
-        // Send the full explanation first, then the illustrations.
-        // WhatsApp can't place images inline inside one text bubble.
-        if (fullText) await sendBody(fullText)
-        if (cards.length === 1) await ctx.sendImage(await fetchBuffer(cards[0].image, { headers: { 'User-Agent': UA } }), cards[0].title)
-        else await sendCarousel(ctx.sock, ctx.chat, { text: (lines[0] || 'Ilustrasi').slice(0, 1024), cards })
+        if (cards.length === 1) {
+          await ctx.sendImage(cards[0].image as Buffer, cards[0].title)
+        } else {
+          await sendCarousel(ctx.sock, ctx.chat, { text: (lines[0] || 'Ilustrasi').slice(0, 1024), cards })
+        }
         return
       } catch (err) {
         logger.warn('ai illustration send failed, fallback to images:', err)
-        try { for (const c of cards) await ctx.sendImage(await fetchBuffer(c.image, { headers: { 'User-Agent': UA } }), c.title.slice(0, 1024)); return } catch (e2) { logger.warn('ai illustration fallback failed:', e2) }
+        for (const c of resolved) {
+          try { await ctx.sendImage(c.buf, c.title.slice(0, 1024)) }
+          catch (e2) { logger.warn('ai illustration fallback failed:', e2) }
+        }
+        return
       }
     }
     if (!waSafe.trim()) return
