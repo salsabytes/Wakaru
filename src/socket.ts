@@ -18,6 +18,7 @@ import {
   type WAVersion,
 } from 'baileys'
 import { getMessage } from './lib/wa/store.ts'
+import { makeWaka } from './lib/wa/waka.ts'
 import { botMarkOnline } from './lib/config.ts'
 import { flushAll, whenIdle } from './lib/disk.ts'
 import { logger } from './lib/logger.ts'
@@ -32,9 +33,37 @@ const callOfferCache = new NodeCache({ stdTTL: 5 * 60 }) as CacheStore
 const placeholderResendCache = new NodeCache({ stdTTL: 5 * 60 }) as CacheStore
 const groupCache = new NodeCache({ stdTTL: 5 * 60, maxKeys: 100 }) as CacheStore
 
-export let waka: WASocket
-export const getSock = (): WASocket | undefined => waka
+// The real Baileys socket. Replaced on every reconnect, so never hand it out:
+// everything outside this file uses `waka` below.
+let current: WASocket | undefined
 let isShuttingDown = false
+// The socket that last reached connection 'open'; undefined while disconnected.
+let openSock: WASocket | undefined
+let openWaiters: Array<() => void> = []
+
+// Resolves true once a socket other than `failed` is open, false on timeout or shutdown.
+// Comparing sockets (not a flag) covers the race where a send fails with 428
+// before the 'close' event for that socket has arrived.
+const waitForNewSocket = (failed: WASocket, timeoutMs = 30_000): Promise<boolean> => {
+  if (openSock && openSock !== failed) return Promise.resolve(true)
+  if (isShuttingDown) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const onOpen = () => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    const timer = setTimeout(() => {
+      openWaiters = openWaiters.filter((w) => w !== onOpen)
+      resolve(false)
+    }, timeoutMs)
+    openWaiters.push(onOpen)
+  })
+}
+
+// Always resolves to the current socket, so it is safe to hold across reconnects
+// (ctx.sock, makeSender). It is always truthy: use getSock() to check for a socket.
+export const waka: WASocket = makeWaka(() => current, (failed) => waitForNewSocket(failed))
+export const getSock = (): WASocket | undefined => (current ? waka : undefined)
 let isAskingPairingCode = false
 let pairingRequestedForSocket = false
 let pairingPhoneNumber: string | undefined
@@ -103,7 +132,7 @@ export async function connectToWhatsApp(
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR)
   const version = await resolveWaVersion()
   if (version) logger.info(`WA web version: ${version.join('.')}`)
-  waka = makeWASocket({
+  const sock: WASocket = makeWASocket({
     ...(version ? { version } : {}),
     auth: {
       creds: state.creds,
@@ -116,7 +145,7 @@ export async function connectToWhatsApp(
     cachedGroupMetadata: async (jid) => {
       const cached = groupCache.get<GroupMetadata>(jid)
       if (cached) return cached
-      const metadata = await waka.groupMetadata(jid)
+      const metadata = await sock.groupMetadata(jid)
       if (metadata) groupCache.set(jid, metadata)
       return metadata
     },
@@ -127,11 +156,13 @@ export async function connectToWhatsApp(
     generateHighQualityLinkPreview: false,
   })
 
-  waka.ev.on('connection.update', handleConnectionUpdate)
-  waka.ev.on('creds.update', saveCreds)
-  waka.ev.on('messages.upsert', onMessage)
-  waka.ev.on('messages.update', onUpdateHandler)
-  waka.ev.on('group-participants.update', onParticipantsHandler)
+  current = sock
+
+  sock.ev.on('connection.update', handleConnectionUpdate)
+  sock.ev.on('creds.update', saveCreds)
+  sock.ev.on('messages.upsert', onMessage)
+  sock.ev.on('messages.update', onUpdateHandler)
+  sock.ev.on('group-participants.update', onParticipantsHandler)
 }
 
 async function handleConnectionUpdate(
@@ -139,6 +170,7 @@ async function handleConnectionUpdate(
 ): Promise<void> {
   const { connection, lastDisconnect, qr } = update
   if (connection === 'close') {
+    openSock = undefined
     const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode
     if (statusCode === DisconnectReason.loggedOut) {
       logger.error(`Disconnected: you've been logged out. Delete the "${SESSION_DIR}/" folder and scan again.`)
@@ -157,6 +189,10 @@ async function handleConnectionUpdate(
 
   if (connection === 'open') {
     reconnectAttempts = 0
+    openSock = current
+    const waiters = openWaiters
+    openWaiters = []
+    for (const resume of waiters) resume()
     logger.info('✅ Bot connected!')
     return
   }
@@ -165,7 +201,8 @@ async function handleConnectionUpdate(
 
   // Pairing mode: request once per socket, then wait for the user to enter it.
   if (usePairingCode) {
-    if (isAskingPairingCode || pairingRequestedForSocket || waka.authState.creds.registered) return
+    const sock = current
+    if (!sock || isAskingPairingCode || pairingRequestedForSocket || sock.authState.creds.registered) return
     isAskingPairingCode = true
     try {
       const phoneNumber =
@@ -178,8 +215,8 @@ async function handleConnectionUpdate(
       pairingPhoneNumber = phoneNumber
       // Reuse the same code across reconnects; requesting a new one would invalidate the old code.
       const code = pairingCode
-        ? await waka.requestPairingCode(phoneNumber, pairingCode)
-        : await waka.requestPairingCode(phoneNumber)
+        ? await sock.requestPairingCode(phoneNumber, pairingCode)
+        : await sock.requestPairingCode(phoneNumber)
       pairingCode = code
       pairingRequestedForSocket = true
       logger.info(`\nPairing code: ${code}\nEnter this in WhatsApp: Linked Devices > Link with phone number.`)
@@ -202,7 +239,7 @@ export async function shutdown(signal: string): Promise<void> {
   flushAll() // don't lose the last throttle window of chat history
   await whenIdle() // and let in-flight writes finish before exiting
   try {
-    await waka?.end(new Error('Bot stopped manually'))
+    await current?.end(new Error('Bot stopped manually'))
   } catch (err) {
     logger.error('Failed to close connection:', err)
   }

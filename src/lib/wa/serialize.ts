@@ -1,7 +1,7 @@
 import type { WAMessage } from 'baileys'
 import { downloadMediaMessage, getContentType, normalizeMessageContent } from 'baileys'
 import { logger } from '../logger.ts'
-import { waka } from '../../socket.ts'
+import { getSock, waka } from '../../socket.ts'
 
 // Metadata for a media message (quoted/current), including original filename/id if any
 export interface MediaMeta {
@@ -94,7 +94,7 @@ const withReupload = (msg: WAMessage, download: () => Promise<Buffer>): (() => P
       // with no mediaKey, "not a media message") is rethrown untouched and
       // logging "trying reupload" for it just sends the next debugger on a hunt
       const s = statusOf(err)
-      if (!waka || (s !== 403 && s !== 404 && s !== 410 && !netDead(err))) throw err
+      if (!getSock() || (s !== 403 && s !== 404 && s !== 410 && !netDead(err))) throw err
       logger.warn('media download failed, asking for a reupload:', (err as Error)?.message ?? err)
       const fresh = await Promise.race([
         waka.updateMediaMessage(msg),
