@@ -37,6 +37,8 @@ export const getSock = (): WASocket | undefined => waka
 let isShuttingDown = false
 let isAskingPairingCode = false
 let pairingRequestedForSocket = false
+let pairingPhoneNumber: string | undefined
+let pairingCode: string | undefined
 let reconnectAttempts = 0
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 // Cache the last known-good WA Web version so reconnects still work when fetches fail.
@@ -95,6 +97,7 @@ export async function connectToWhatsApp(
   onMessageHandler = onMessage
   onUpdateHandler = onUpdate
   onParticipantsHandler = onParticipants
+  // New socket needs its own pairing request, but keep the same code/number for this run.
   isAskingPairingCode = false
   pairingRequestedForSocket = false
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR)
@@ -165,16 +168,21 @@ async function handleConnectionUpdate(
     if (isAskingPairingCode || pairingRequestedForSocket || waka.authState.creds.registered) return
     isAskingPairingCode = true
     try {
-      const phoneNumber = normalizePairingNumber(
-        await question('Enter phone number (international format, e.g. 628123456789): '),
-      )
+      const phoneNumber =
+        pairingPhoneNumber ??
+        normalizePairingNumber(await question('Enter phone number (international format, e.g. 628123456789): '))
       if (!phoneNumber) {
         logger.error('Phone number is required (digits only, e.g. 628123456789).')
         return
       }
-      const code = await waka.requestPairingCode(phoneNumber)
+      pairingPhoneNumber = phoneNumber
+      // Reuse the same code across reconnects; requesting a new one would invalidate the old code.
+      const code = pairingCode
+        ? await waka.requestPairingCode(phoneNumber, pairingCode)
+        : await waka.requestPairingCode(phoneNumber)
+      pairingCode = code
       pairingRequestedForSocket = true
-      logger.info(`\nPairing code: ${code}\nEnter this code in WhatsApp > Linked Devices > Link with phone number.`)
+      logger.info(`\nPairing code: ${code}\nEnter this in WhatsApp: Linked Devices > Link with phone number.`)
     } catch (err) {
       logger.error('Failed to request pairing code:', (err as Error).message)
     } finally {
