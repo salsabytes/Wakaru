@@ -151,21 +151,27 @@ async function handleConnectionUpdate(
 
   if (!qr) return
 
-  if (usePairingCode && !waka.authState.creds.registered && !isAskingPairingCode) {
+  // Pairing mode: ignore QR updates so the phone-number prompt stays usable.
+  if (usePairingCode) {
+    if (isAskingPairingCode || waka.authState.creds.registered) return
     isAskingPairingCode = true
     try {
-      const phoneNumber = await question(
-        'Enter phone number (international format, e.g. 628123456789): ',
-      )
+      const phoneNumber = (
+        await question('Enter phone number (international format, e.g. 628123456789): ')
+      ).trim()
+      if (!phoneNumber) return
       const code = await waka.requestPairingCode(phoneNumber)
       logger.info(`\nPairing code: ${code}\n`)
+    } catch (err) {
+      logger.error('Failed to request pairing code:', (err as Error).message)
     } finally {
       isAskingPairingCode = false
     }
-  } else {
-    logger.info('\n📱 Scan this QR with WhatsApp  (Phone > Linked Devices):')
-    qrcode.generate(qr, { small: true })
+    return
   }
+
+  logger.info('\n📱 Scan this QR with WhatsApp  (Phone > Linked Devices):')
+  qrcode.generate(qr, { small: true })
 }
 
 export async function shutdown(signal: string): Promise<void> {
