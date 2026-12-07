@@ -18,6 +18,7 @@ import {
   type WAVersion,
 } from 'baileys'
 import { getMessage } from './lib/wa/store.ts'
+import { makeLiveSock } from './lib/wa/liveSock.ts'
 import { botMarkOnline } from './lib/config.ts'
 import { flushAll, whenIdle } from './lib/disk.ts'
 import { logger } from './lib/logger.ts'
@@ -33,8 +34,33 @@ const placeholderResendCache = new NodeCache({ stdTTL: 5 * 60 }) as CacheStore
 const groupCache = new NodeCache({ stdTTL: 5 * 60, maxKeys: 100 }) as CacheStore
 
 export let waka: WASocket
-export const getSock = (): WASocket | undefined => waka
 let isShuttingDown = false
+// The socket that last reached connection 'open'; undefined while disconnected.
+let openSock: WASocket | undefined
+let openWaiters: Array<() => void> = []
+
+// Resolves true once a socket other than `failed` is open, false on timeout or shutdown.
+// Comparing sockets (not a flag) covers the race where a send fails with 428
+// before the 'close' event for that socket has arrived.
+const waitForNewSocket = (failed: WASocket, timeoutMs = 30_000): Promise<boolean> => {
+  if (openSock && openSock !== failed) return Promise.resolve(true)
+  if (isShuttingDown) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const onOpen = () => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    const timer = setTimeout(() => {
+      openWaiters = openWaiters.filter((w) => w !== onOpen)
+      resolve(false)
+    }, timeoutMs)
+    openWaiters.push(onOpen)
+  })
+}
+
+// Always points at the current socket — safe to hold across reconnects.
+export const liveSock: WASocket = makeLiveSock(() => waka, (failed) => waitForNewSocket(failed))
+export const getSock = (): WASocket | undefined => (waka ? liveSock : undefined)
 let isAskingPairingCode = false
 let pairingRequestedForSocket = false
 let pairingPhoneNumber: string | undefined
@@ -139,6 +165,7 @@ async function handleConnectionUpdate(
 ): Promise<void> {
   const { connection, lastDisconnect, qr } = update
   if (connection === 'close') {
+    openSock = undefined
     const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode
     if (statusCode === DisconnectReason.loggedOut) {
       logger.error(`Disconnected: you've been logged out. Delete the "${SESSION_DIR}/" folder and scan again.`)
@@ -157,6 +184,10 @@ async function handleConnectionUpdate(
 
   if (connection === 'open') {
     reconnectAttempts = 0
+    openSock = waka
+    const waiters = openWaiters
+    openWaiters = []
+    for (const resume of waiters) resume()
     logger.info('✅ Bot connected!')
     return
   }
