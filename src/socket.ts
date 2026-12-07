@@ -158,13 +158,17 @@ async function handleConnectionUpdate(
     try {
       const phoneNumber = (
         await question('Enter phone number (international format, e.g. 628123456789): ')
-      ).trim()
-      if (!phoneNumber) return
+      ).replace(/[^0-9]/g, '')
+      if (!phoneNumber) {
+        logger.error('Phone number is required (digits only, e.g. 628123456789).')
+        isAskingPairingCode = false
+        return
+      }
       const code = await waka.requestPairingCode(phoneNumber)
       logger.info(`\nPairing code: ${code}\n`)
+      // Keep the lock: requesting again would invalidate this code.
     } catch (err) {
       logger.error('Failed to request pairing code:', (err as Error).message)
-    } finally {
       isAskingPairingCode = false
     }
     return
