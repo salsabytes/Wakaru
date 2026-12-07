@@ -18,7 +18,6 @@ import {
   type WAVersion,
 } from 'baileys'
 import { getMessage } from './lib/wa/store.ts'
-import { makeWaka } from './lib/wa/waka.ts'
 import { botMarkOnline } from './lib/config.ts'
 import { flushAll, whenIdle } from './lib/disk.ts'
 import { logger } from './lib/logger.ts'
@@ -60,9 +59,33 @@ const waitForNewSocket = (failed: WASocket, timeoutMs = 30_000): Promise<boolean
   })
 }
 
+// Only these are retried on 428: Baileys also fails in-flight queries with 428
+// after the request was written, so retrying e.g. a kick could run it twice.
+const RETRYABLE = new Set<PropertyKey>(['sendMessage', 'sendPresenceUpdate', 'groupMetadata'])
+const isConnectionClosed = (err: unknown): boolean =>
+  (err as Boom | undefined)?.output?.statusCode === DisconnectReason.connectionClosed
+
 // Always resolves to the current socket, so it is safe to hold across reconnects
-// (ctx.sock, makeSender). It is always truthy: use getSock() to check for a socket.
-export const waka: WASocket = makeWaka(() => current, (failed) => waitForNewSocket(failed))
+// (ctx.sock, makeSender). On 428 it waits for the new socket and retries once.
+// It is always truthy: use getSock() to check for a socket.
+export const waka = new Proxy({} as WASocket, {
+  has: (_, prop) => !!current && Reflect.has(current, prop),
+  get(_, prop) {
+    const sock = current
+    const value = sock ? Reflect.get(sock, prop) : undefined
+    if (typeof value !== 'function') return value
+    return (...args: unknown[]) => {
+      const out = value.apply(sock, args)
+      if (!(out instanceof Promise) || !RETRYABLE.has(prop)) return out
+      return out.catch(async (err: unknown) => {
+        if (!isConnectionClosed(err) || !(await waitForNewSocket(sock!))) throw err
+        const next = current
+        if (!next || next === sock) throw err
+        return Reflect.get(next, prop).apply(next, args)
+      })
+    }
+  },
+})
 export const getSock = (): WASocket | undefined => (current ? waka : undefined)
 let isAskingPairingCode = false
 let pairingRequestedForSocket = false
