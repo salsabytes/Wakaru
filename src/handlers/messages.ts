@@ -149,7 +149,7 @@ export async function handleMessagesUpsert(upsert: BaileysEventMap['messages.ups
         const name = m.fileName || 'file'
         const prefix = botPrefixes()[0] ?? '.'
         void (async () => {
-          await makeSender(waka, m.chat, msg).text(await tx('docReceived', { name, prefix }))
+          await makeSender(() => waka, m.chat, msg).text(await tx('docReceived', { name, prefix }))
         })().catch(() => {})
       }
       continue
@@ -261,7 +261,7 @@ const blockedByOwner = async (ctx: CommandContext, cmd: Command): Promise<boolea
 
 // Build a minimal CommandContext for non-command flows (e.g. autodl).
 const ctxFallback = (text: string, m: SerializedMessage, sender: string, msg: WAMessage, send: Sender): CommandContext => ({
-  sock: waka,
+  get sock() { return waka },
   prefix: botPrefixes()[0] ?? '',
   args: [],
   text,
@@ -296,7 +296,7 @@ async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string
   // When fromMe=true, sender is the chat partner's JID (not the bot's), so isOwner fails
   const sender = m.fromMe ? (waka.user?.id ?? m.sender) : m.sender
   const text = m.text
-  const send = makeSender(waka, jid, msg)
+  const send = makeSender(() => waka, jid, msg)
 
   // only active play sessions/buttons are consumed; plain "1" with no session falls through
   const playBtn = !!m.button?.id?.startsWith('play:')
@@ -311,7 +311,7 @@ async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string
   }
 
   if (pendingF100(m.chat) && !m.fromMe && !usedPrefix(text) && text.trim()) {
-    if (await handleF100Answer({ sock: waka, chat: m.chat, reply: send.text, msgKey: msg.key }, sender, text, m.pushName ?? msg.pushName ?? undefined)) return
+    if (await handleF100Answer({ get sock() { return waka }, chat: m.chat, reply: send.text, msgKey: msg.key }, sender, text, m.pushName ?? msg.pushName ?? undefined)) return
   }
 
     // "max warn" input: eat the next text from the admin who tapped
@@ -390,7 +390,7 @@ async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string
   }
 
   const ctx: CommandContext = {
-    sock: waka,
+    get sock() { return waka },
     prefix: botPrefixes()[0] ?? '',
     args,
     text: queryText,

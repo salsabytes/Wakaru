@@ -85,9 +85,9 @@ const remuxM4A = async (buffer: Buffer): Promise<Buffer | null> => {
   }
 }
 
-export const makeSender = (sock: WASocket, chat: string, quoted?: WAMessage) => {
+export const makeSender = (sock: WASocket | (() => WASocket), chat: string, quoted?: WAMessage) => {
   const opts = quoted ? { quoted } : undefined
-  const send = (content: Parameters<typeof sock.sendMessage>[1]) => sock.sendMessage(chat, content, opts)
+  const send = (content: Parameters<WASocket['sendMessage']>[1]) => (typeof sock === 'function' ? sock() : sock).sendMessage(chat, content, opts)
   // Find @numbers in text and map them to correct JIDs (LID-safe for groups)
   const mentionsOf = async (text: string): Promise<string[]> => {
     const nums = [...text.matchAll(/@(\d{5,})/g)].map((m) => m[1])
@@ -95,7 +95,7 @@ export const makeSender = (sock: WASocket, chat: string, quoted?: WAMessage) => 
     const pn = (n: string) => `${n}@s.whatsapp.net`
     if (!chat.endsWith('@g.us')) return [...new Set(nums.map(pn))]
     const met = await Promise.race([
-      sock.groupMetadata(chat).catch(() => undefined),
+      (typeof sock === 'function' ? sock() : sock).groupMetadata(chat).catch(() => undefined),
       new Promise<undefined>((r) => setTimeout(() => r(undefined), 3_000)),
     ])
     if (!met) return [...new Set(nums.map(pn))]
@@ -115,7 +115,7 @@ export const makeSender = (sock: WASocket, chat: string, quoted?: WAMessage) => 
       const mentions = await mentionsOf(text)
       await send(mentions.length ? { text, mentions } : { text })
     },
-    react: async (emoji: string, key?: WAMessageKey) => { await sock.sendMessage(chat, { react: { text: emoji, key } }) },
+    react: async (emoji: string, key?: WAMessageKey) => { await (typeof sock === 'function' ? sock() : sock).sendMessage(chat, { react: { text: emoji, key } }) },
     sticker: async (buffer: Buffer) => { await send({ sticker: buffer }) },
     image: async (buffer: Buffer, caption?: string) => { await send({ image: buffer, caption }) },
     video: async (buffer: Buffer, caption?: string) => { await send({ video: buffer, caption }) },
@@ -128,8 +128,8 @@ export const makeSender = (sock: WASocket, chat: string, quoted?: WAMessage) => 
       const mp4 = buffer.subarray(4, 8).toString() === 'ftyp'
       await send({ audio: buffer, mimetype: mp4 ? 'audio/mp4' : 'audio/mpeg' })
     },
-    buttons: async (buttons: Button[], text: string, footer?: string) => { await sendButtons(sock, chat, { text, footer, buttons }) },
-    list: async (o: ListContent) => { await sendList(sock, chat, o) },
+    buttons: async (buttons: Button[], text: string, footer?: string) => { await sendButtons(typeof sock === 'function' ? sock() : sock, chat, { text, footer, buttons }) },
+    list: async (o: ListContent) => { await sendList(typeof sock === 'function' ? sock() : sock, chat, o) },
   }
 }
 
