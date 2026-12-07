@@ -36,6 +36,7 @@ export let waka: WASocket
 export const getSock = (): WASocket | undefined => waka
 let isShuttingDown = false
 let isAskingPairingCode = false
+let pairingRequestedForSocket = false
 let reconnectAttempts = 0
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 // Cache the last known-good WA Web version so reconnects still work when fetches fail.
@@ -80,6 +81,12 @@ type ParticipantsHandler = (update: BaileysEventMap['group-participants.update']
 let onUpdateHandler: UpdateHandler = () => {}
 let onParticipantsHandler: ParticipantsHandler = () => {}
 
+const normalizePairingNumber = (input: string): string => {
+  let digits = input.replace(/[^0-9]/g, '')
+  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
+  return digits
+}
+
 export async function connectToWhatsApp(
   onMessage: (upsert: BaileysEventMap['messages.upsert']) => void,
   onUpdate: UpdateHandler = () => {},
@@ -88,6 +95,8 @@ export async function connectToWhatsApp(
   onMessageHandler = onMessage
   onUpdateHandler = onUpdate
   onParticipantsHandler = onParticipants
+  isAskingPairingCode = false
+  pairingRequestedForSocket = false
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR)
   const version = await resolveWaVersion()
   if (version) logger.info(`WA web version: ${version.join('.')}`)
@@ -151,24 +160,24 @@ async function handleConnectionUpdate(
 
   if (!qr) return
 
-  // Pairing mode: ignore QR updates so the phone-number prompt stays usable.
+  // Pairing mode: request once per socket, then wait for the user to enter it.
   if (usePairingCode) {
-    if (isAskingPairingCode || waka.authState.creds.registered) return
+    if (isAskingPairingCode || pairingRequestedForSocket || waka.authState.creds.registered) return
     isAskingPairingCode = true
     try {
-      const phoneNumber = (
-        await question('Enter phone number (international format, e.g. 628123456789): ')
-      ).replace(/[^0-9]/g, '')
+      const phoneNumber = normalizePairingNumber(
+        await question('Enter phone number (international format, e.g. 628123456789): '),
+      )
       if (!phoneNumber) {
         logger.error('Phone number is required (digits only, e.g. 628123456789).')
-        isAskingPairingCode = false
         return
       }
       const code = await waka.requestPairingCode(phoneNumber)
-      logger.info(`\nPairing code: ${code}\n`)
-      // Keep the lock: requesting again would invalidate this code.
+      pairingRequestedForSocket = true
+      logger.info(`\nPairing code: ${code}\nEnter this code in WhatsApp > Linked Devices > Link with phone number.`)
     } catch (err) {
       logger.error('Failed to request pairing code:', (err as Error).message)
+    } finally {
       isAskingPairingCode = false
     }
     return
