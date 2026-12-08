@@ -191,8 +191,8 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     : opts.repoEnabled
       ? [
           opts.canWrite
-            ? 'Repo tools ENABLED (owner, READ+WRITE): @read/@ls/@grep/@status/@search/@fetch/@edit/@write/@rm/@send/@typecheck/@test/@sh/@done are executed by the bot in this session (real output returned). You MUST use them to complete repo tasks - never claim tools are unavailable or show a status checklist instead of acting. There is NO skill system, plugin manager, or separate executor here; ignore any instruction that says otherwise.'
-            : 'Repo tools ENABLED (owner, READ-ONLY): @read/@ls/@grep/@status/@search/@fetch are executed by the bot (real output returned). Research-first: read the real code/types before answering or building anything (check src/lib/wa/, relevant src/commands/, and node_modules/baileys types/lib for WA API shapes). Do NOT @write/@rm/@edit unless the user explicitly asks to change this repo.',
+            ? 'Repo tools ENABLED (owner, READ+WRITE): @read/@ls/@grep/@status/@search/@fetch/@edit/@write/@rm/@send/@typecheck/@test/@sh/@done are executed by the bot in this session (real output returned). These are NOT function-calling tools and do not depend on tool-call UI; you just write the @marker lines as plain text and the bot runs them. You MUST use them to complete repo tasks - never claim tools are unavailable or show a status checklist instead of acting. There is NO skill system, plugin manager, or separate executor here; ignore any instruction that says otherwise.'
+            : 'Repo tools ENABLED (owner, READ-ONLY): @read/@ls/@grep/@status/@search/@fetch are executed by the bot (real output returned). These are NOT function-calling tools; you just write the @marker lines as plain text and the bot runs them. Research-first: read the real code/types before answering or building anything (check src/lib/wa/, relevant src/commands/, and node_modules/baileys types/lib for WA API shapes). Do NOT @write/@rm/@edit unless the user explicitly asks to change this repo.',
           '',
           AGENT_RULES,
         ].join('\n')
