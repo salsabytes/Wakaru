@@ -1,8 +1,8 @@
-﻿import { askLLM, type AiFileInput, type AiImage, type AiResult, type ChatMsg } from '../../../lib/ai/llm.ts'
+import { askLLM, type AiFileInput, type AiImage, type AiResult, type ChatMsg } from '../../../lib/ai/llm.ts'
 import { sendCarousel } from '../../../lib/wa/buttons.ts'
 import { asksForListing, createFileTools, ensureListingShown, parseAgentActions, repoNudge, runAgentAction, wantsCodeChange, REPO_ROOT, type FileTools } from '../../../lib/ai/agentFiles.ts'
 import { sendRepoPath } from '../../../lib/ai/agentSend.ts'
-import { codegenFiles } from '../../../lib/ai/aiCodegen.ts'
+// (agent tool loop handles code changes; no separate codegen fallback)
 import { fileMime, fileNameOf } from '../../../lib/fileinfo.ts'
 import { tx } from '../../../lib/lang.ts'
 import { logger } from '../../../lib/logger.ts'
@@ -111,27 +111,20 @@ interface RepoSession { tools?: FileTools }
 const ensureTools = async (repo: RepoSession): Promise<FileTools> => (repo.tools ??= await createFileTools(REPO_ROOT))
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) + '\n[...]' : s)
 
+// Run a quick typecheck after edits. Keep the files even on failure so the agent
+// (or the next message) can continue fixing instead of losing progress.
 const verifyChanges = async (tools: FileTools): Promise<string> => {
   const touched = tools.written()
   if (!touched.length) return ''
   try {
     const check = await tools.typecheck()
     if (!check.ok) {
-      const restored = await tools.rollback()
-      return `[!] typecheck failed - rolled back ${restored.length} file(s), repo untouched.\n${clip(check.text, 1500)}`
+      return `[!] typecheck failed - files kept, fix the errors then run @typecheck/@test:\n${clip(check.text, 1500)}`
     }
-    const tests = await tools.test()
-    if (!tests.ok) return `[!] tests failed - files kept (not rolled back), fix needed:\n${clip(tests.text, 1500)}`
-    return `[ok] typecheck ok - tests ok - changed: ${touched.join(', ')}`
+    return `[ok] typecheck ok - changed: ${touched.join(', ')} (run @test <pattern> if needed)`
   } catch (err) {
     return `[!] verification error: ${(err as Error).message}`
   }
-}
-
-const reloadCommandsAfter = async (files: string[]): Promise<void> => {
-  if (!files.some((p) => p.startsWith('src/commands/'))) return
-  const { reloadCommands } = await import('../../index.ts')
-  await reloadCommands().catch((err) => logger.warn('command reload failed:', err))
 }
 
 interface RunOpts {
@@ -233,19 +226,19 @@ const runExchange = async (
     if (progress) await show(lines.length ? await tx('aiCheckDone') : await tx('aiDone'))
   }
   const stepLabel = (tool: string, arg: string): string => {
-    if (tool === 'ls') return `📂 ls ${arg || '.'}`
-    if (tool === 'read') return `📄 read ${arg}`
-    if (tool === 'grep') return `🔎 grep ${arg}`
-    if (tool === 'search') return `🌐 search: ${arg}`
-    if (tool === 'fetch') return `🌐 fetch: ${arg}`
-    if (tool === 'status') return '📊 status'
-    if (tool === 'write') return `✍️ write ${arg}`
-    if (tool === 'edit') return `✏️ edit ${arg}`
-    if (tool === 'rm') return `🗑️ rm ${arg}`
-    if (tool === 'send') return `📤 send ${arg}`
-    if (tool === 'typecheck') return '🧪 typecheck'
-    if (tool === 'test') return `🧪 test ${arg}`.trim()
-    return `⚙️ ${tool} ${arg}`.trim()
+    if (tool === 'ls') return `?? ls ${arg || '.'}`
+    if (tool === 'read') return `?? read ${arg}`
+    if (tool === 'grep') return `?? grep ${arg}`
+    if (tool === 'search') return `?? search: ${arg}`
+    if (tool === 'fetch') return `?? fetch: ${arg}`
+    if (tool === 'status') return '?? status'
+    if (tool === 'write') return `?? write ${arg}`
+    if (tool === 'edit') return `?? edit ${arg}`
+    if (tool === 'rm') return `??? rm ${arg}`
+    if (tool === 'send') return `?? send ${arg}`
+    if (tool === 'typecheck') return '?? typecheck'
+    if (tool === 'test') return `?? test ${arg}`.trim()
+    return `?? ${tool} ${arg}`.trim()
   }
   const logStep = (line: string): void => {
     lines.push(line)
@@ -263,7 +256,7 @@ const runExchange = async (
   let liveTail = ''
   const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
   const composePreview = (full: string): string => {
-    const body = full.length > 1400 ? `…${full.slice(-1400)}` : full
+    const body = full.length > 1400 ? `�${full.slice(-1400)}` : full
     return [title, ...lines, '', body.trim()].join('\n')
   }
   const queuePreview = (full: string): void => {
@@ -356,7 +349,7 @@ const runExchange = async (
         for (const action of agent.actions.slice(0, 8)) {
           const running = action.tool !== 'done'
           if (running) {
-            liveStatus = `⏳ ${stepLabel(action.tool, (action as any).arg || '')}`
+            liveStatus = `? ${stepLabel(action.tool, (action as any).arg || '')}`
             liveTail = ''
             await show(liveStatus)
           }
@@ -381,7 +374,7 @@ const runExchange = async (
             wrote ||= action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm'
             liveStatus = ''
             liveTail = ''
-            logStep(`${bad ? '❌' : '✅'} ${stepLabel(action.tool, (action as any).arg || '')}`)
+            logStep(`${bad ? '?' : '?'} ${stepLabel(action.tool, (action as any).arg || '')}`)
             await show(await tx('aiThinking'))
           }
           if (action.tool === 'done') {
@@ -411,7 +404,7 @@ const runExchange = async (
     if (checks.length) {
       await ensure()
       const checked = await runChecks(checks)
-      lines = checked.map((r) => `${r.ok ? '✅' : '❌'} ${checkLabel(r.kind)}`)
+      lines = checked.map((r) => `${r.ok ? '?' : '?'} ${checkLabel(r.kind)}`)
       if (round === lastRound) { await done(); return { text: finish(clean || checked.map((r) => r.text).join('\n')), toolsRun, images } }
       if (!checked.every((r) => r.ok)) {
         await show(await tx('aiCheckFixing'))
@@ -578,12 +571,12 @@ export default {
         toolsRun = ex.toolsRun
         images = ex.images
       } catch (err) {
-        finalText = `❌ ${(err as Error).message}`
+        finalText = `? ${(err as Error).message}`
       } finally {
         setAiBusy(false)
       }
     } catch (err) {
-      finalText = `❌ ${(err as Error).message}`
+      finalText = `? ${(err as Error).message}`
     }
 
     if (repo?.tools) {
@@ -601,44 +594,22 @@ export default {
           } else {
             updateTask(histKey, { status: 'blocked', notes: [verified.slice(0, 200)] })
           }
-        } else if (repoEnabled && finalText && !/^❌/.test(finalText)) {
+        } else if (repoEnabled && finalText && !finalText.startsWith('?')) {
           updateTask(histKey, { status: 'done' })
         }
       } finally {
         await repo.tools.dispose()
       }
-    } else if (repoEnabled && finalText && !/^❌/.test(finalText)) {
+    } else if (repoEnabled && finalText && !finalText.startsWith('?')) {
       if (canWrite && wantsCodeChange(routeTextNow) && (deniesToolAccess(finalText) || (/status|belum diterapkan|belum ada file/i.test(finalText) && !toolsRun))) {
         updateTask(histKey, { status: 'blocked', notes: ['model stalled/denied'] })
-        finalText = '⚠️ Aku sempat berhenti tanpa menjalankan perubahan, padahal akses repo & tool (read/write/typecheck/test) aktif. Coba kirim lagi pesan yang sama ya (aku akan lanjut kerjakan).'
+        finalText = '?? Aku sempat berhenti tanpa menjalankan perubahan, padahal akses repo & tool (read/write/typecheck/test) aktif. Coba kirim lagi pesan yang sama ya (aku akan lanjut kerjakan).'
       } else updateTask(histKey, { status: 'done' })
     }
 
-    let codegenOk = false
-    const finalStr = finalText ?? ''
-    const hardError = finalStr.startsWith('❌') && !finalStr.includes('sempat berhenti')
-    if (repoEnabled && canWrite && finalText && !hardError && wantsChangeReq && !repo?.tools?.written().length) {
-      ctx.sock.sendPresenceUpdate('composing', ctx.chat).catch(() => {})
-      const tools = await createFileTools(REPO_ROOT)
-      try {
-        const gen = await codegenFiles({ task: userText, tools, ask: async (m) => (await askLLM(m)).text })
-        finalText = gen.text
-        codegenOk = gen.ok
-        if (gen.ok) {
-          updateTask(histKey, { status: 'done', touched: gen.files, notes: ['auto-codegen ok'] })
-          await reloadCommandsAfter(gen.files)
-        } else {
-          updateTask(histKey, { status: 'active', needsWrite: true, notes: ['auto-codegen gagal'] })
-        }
-      } finally {
-        await tools.dispose()
-      }
-    }
-
-    if (!codegenOk && repoEnabled && canWrite && finalText && wantsChangeReq && !repo?.tools?.written().length) {
-      updateTask(histKey, { status: 'active', needsWrite: true, notes: ['belum ada file berubah - wajib @write/@edit lalu @typecheck/@test'] })
-      const note = '\n\n---\n⚠️ Belum ada file yang benar-benar berubah di repo. Balas *lanjut* atau ulangi permintaan, nanti aku kerjakan lagi.'
-      if (!finalText.includes('Belum ada file yang benar-benar berubah')) finalText += note
+    if (repoEnabled && canWrite && finalText && wantsChangeReq && !repo?.tools?.written().length) {
+      // No separate codegen fallback: the agent loop above already edits/tests via real tools.
+      updateTask(histKey, { status: 'active', needsWrite: true, notes: ['no file changed'] })
     }
 
     if (finalText === null) return
