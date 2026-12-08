@@ -18,6 +18,7 @@ import {
   type WAVersion,
 } from 'baileys'
 import { getMessage } from './lib/wa/store.ts'
+import { installPairingFix, requestPairingCode } from './lib/wa/pairing.ts'
 import { botMarkOnline } from './lib/config.ts'
 import { flushAll, whenIdle } from './lib/disk.ts'
 import { logger } from './lib/logger.ts'
@@ -101,6 +102,12 @@ export async function connectToWhatsApp(
   isAskingPairingCode = false
   pairingRequestedForSocket = false
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR)
+  // Pairing-code fix (baileys PR #2872): reconnect mid-pairing must use registration
+  // handshake, not login. baileys takes login path when creds.me is set, so clear me
+  // for an unregistered pairing-code session (creds.pairingCode marks that case).
+  if (usePairingCode && !state.creds.registered && state.creds.pairingCode) {
+    state.creds.me = undefined as any
+  }
   const version = await resolveWaVersion()
   if (version) logger.info(`WA web version: ${version.join('.')}`)
   waka = makeWASocket({
@@ -123,9 +130,11 @@ export async function connectToWhatsApp(
     msgRetryCounterCache,
     callOfferCache,
     placeholderResendCache,
-    // low quality: skips the HD og:image fetch — saves data/RAM
+    // low quality: skips the HD og:image fetch �?" saves data/RAM
     generateHighQualityLinkPreview: false,
   })
+
+  installPairingFix(waka)
 
   waka.ev.on('connection.update', handleConnectionUpdate)
   waka.ev.on('creds.update', saveCreds)
@@ -178,8 +187,8 @@ async function handleConnectionUpdate(
       pairingPhoneNumber = phoneNumber
       // Reuse the same code across reconnects; requesting a new one would invalidate the old code.
       const code = pairingCode
-        ? await waka.requestPairingCode(phoneNumber, pairingCode)
-        : await waka.requestPairingCode(phoneNumber)
+        ? await requestPairingCode(waka, phoneNumber, pairingCode)
+        : await requestPairingCode(waka, phoneNumber)
       pairingCode = code
       pairingRequestedForSocket = true
       logger.info(`\nPairing code: ${code}\nEnter this in WhatsApp: Linked Devices > Link with phone number.`)
