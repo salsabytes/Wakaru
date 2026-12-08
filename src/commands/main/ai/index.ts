@@ -338,6 +338,13 @@ const runExchange = async (
           msgs.push({ role: 'user', content: nudgeMessage(nudge || (missingResearch ? 'research' : (unfinished ? 'continue' : 'stall')), denial) })
           continue
         }
+        // A change is unfinished: never let reads/lists end the turn. Keep pushing
+        // the model to write until it does or it runs out of rounds.
+        if (unfinished && round < lastRound) {
+          msgs.push({ role: 'assistant', content: reply })
+          msgs.push({ role: 'user', content: nudgeMessage('continue', false) })
+          continue
+        }
       }
       if (agent.actions.length) {
         const tools = await ensureTools(repo)
@@ -391,12 +398,32 @@ const runExchange = async (
         if (retry) continue
         if (doneText !== undefined) { await done(); return { text: finish(doneText), toolsRun, images } }
         if (round === lastRound) {
-          // One last plain summary turn (no tool dumps) so the user gets an answer.
+          const mustWrite = wantsChange && !wrote
+          // One last turn so the user gets an answer. When a change is still
+          // unfinished, demand the real write instead of accepting a false "done"
+          // summary of reads/lists (the model tends to call that success).
           try {
             msgs.push({ role: 'assistant', content: reply })
-            msgs.push({ role: 'user', content: `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nSummarize the result for the user in plain text. No tool markers. If something failed, say what failed clearly.` })
+            msgs.push({
+              role: 'user',
+              content: mustWrite
+                ? `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nYou have NOT written any file, so the task is incomplete. Emit the real @write/@edit now (path + full fenced content) and @typecheck. No summary, no @done until a file is written.`
+                : `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nSummarize the result for the user in plain text. No tool markers. If something failed, say what failed clearly.`,
+            })
             const res = await askLLM(msgs, [])
             const sum = String(res.text || '').trim()
+            if (mustWrite) {
+              let changed = false
+              for (const act of parseAgentActions(sum).actions.slice(0, 6)) {
+                if (act.tool !== 'write' && act.tool !== 'edit' && act.tool !== 'rm') continue
+                if (!canWrite) break
+                const out = await runAgentAction(tools, act)
+                if (!/^\[\w+\] error:/m.test(out)) changed = true
+              }
+              if (changed) { wrote = true; await done(); return { text: finish('Perubahan diterapkan. Menjalankan verifikasi...'), toolsRun, images } }
+              await done()
+              return { text: finish('Aku belum berhasil membuat file apa pun. Coba kirim ulang perintahnya ya.'), toolsRun, images }
+            }
             if (sum) { await done(); return { text: finish(sum), toolsRun, images } }
           } catch {}
           await done()
@@ -404,7 +431,13 @@ const runExchange = async (
         }
         await show(await tx('aiThinking'))
         msgs.push({ role: 'assistant', content: reply })
-        msgs.push({ role: 'user', content: `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\nContinue. Use @done when finished.` })
+        const stillMustWrite = wantsChange && !wrote
+        msgs.push({
+          role: 'user',
+          content: stillMustWrite
+            ? `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${nudgeMessage('continue', false)}`
+            : `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\nContinue. Use @done when finished.`,
+        })
         continue
       }
     }
