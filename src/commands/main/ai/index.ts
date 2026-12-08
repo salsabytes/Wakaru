@@ -222,7 +222,9 @@ const runExchange = async (
 ): Promise<ExchangeResult> => {
   const title = await tx('aiProcessTitle')
   const canWrite = opts?.canWrite ?? !!repo
-  const maxRounds = repo ? 8 : MAX_ROUNDS
+  // Hermes-style: give edit tasks a larger iteration budget so the model can
+  // read -> write -> verify -> fix without running out of turns mid-task.
+  const maxRounds = repo ? (canWrite ? 12 : 8) : MAX_ROUNDS
   const lastRound = maxRounds - 1
   let progress: AiProgress | undefined
   let lines: string[] = []
@@ -268,18 +270,46 @@ const runExchange = async (
   let nudges = 0
   let wrote = false
   const wrotePaths: string[] = []
+  let lastTypecheck: 'none' | 'ok' | 'failed' = 'none'
   let images: AiImage[] | undefined
   // A "command" ask can be create OR fix. Only a command/feature that landed
   // as bare test files keeps the change pending - a one-line fix in src/lib
   // (the real cause behind the command) counts as done.
   const wantsCmd = asksForCommand(firstUserText)
   const wantsTests = asksForTests(firstUserText)
+  const fixVerifyMsg = 'The last @typecheck FAILED. Fix the real errors in the changed file(s), then run @typecheck again. Do not @done and do not summarize until typecheck passes.'
+  // A failed typecheck keeps the change pending so the loop is forced to fix it.
   const changePending = (): boolean =>
-    changeStillPending({ wantsChange, wantsCmd, wantsTests, wrote, written: wrotePaths })
+    changeStillPending({ wantsChange, wantsCmd, wantsTests, wrote, written: wrotePaths }) || lastTypecheck === 'failed'
   const writeMsg = (): string =>
-    wantsCmd && !wantsTests && wroteOnlyTests(wrotePaths)
-      ? 'You wrote only test/ files, but the user asked for a FEATURE/COMMAND, not a test. Do NOT write under test/. Create the command under src/commands/<category>/<name>.ts (e.g. src/commands/main/test.ts) with the real run(ctx), then @typecheck and @done.'
-      : writeNowMessage()
+    lastTypecheck === 'failed'
+      ? fixVerifyMsg
+      : wantsCmd && !wantsTests && wroteOnlyTests(wrotePaths)
+        ? 'You wrote only test/ files, but the user asked for a FEATURE/COMMAND, not a test. Do NOT write under test/. Create the command under src/commands/<category>/<name>.ts (e.g. src/commands/main/test.ts) with the real run(ctx), then @typecheck and @done.'
+        : writeNowMessage()
+  // Borrowed from Hermes' running-summary + iteration-budget model: every turn gets a
+  // deterministic state block so a weak model never loses the goal, forgets what it
+  // already changed, or "finishes" on a read. Trust this over the model's own memory.
+  const progressBlock = (tools: FileTools, round: number): string => {
+    const changed = tools.written()
+    const goal = firstUserText.replace(/\s+/g, ' ').trim().slice(0, 220) || '(none)'
+    const verify = lastTypecheck === 'failed' ? 'FAILED - fix the real errors' : lastTypecheck === 'ok' ? 'ok' : 'not run yet'
+    let next: string
+    if (wantsChange && !wrote) next = 'write the change now (@write a full file or @edit a SEARCH/REPLACE block).'
+    else if (wantsCmd && !wantsTests && wroteOnlyTests(wrotePaths)) next = 'create the real command at src/commands/<category>/<name>.ts (not test/).'
+    else if (wantsChange && lastTypecheck !== 'ok') next = 'run @typecheck and fix every error; re-run until ok.'
+    else if (wantsChange && lastTypecheck === 'ok') next = 'the change is written and typechecks; run @test if behaviour changed, then @done <summary>.'
+    else next = 'continue the task with the next tool line, then @done when complete.'
+    const pressure = round >= lastRound - 1 ? ' - FINAL rounds: act now or this attempt fails' : ''
+    return [
+      'STATE (auto-maintained - trust this):',
+      `- goal: ${goal}`,
+      `- changed so far: ${changed.length ? changed.join(', ') : 'none'}`,
+      `- typecheck: ${verify}`,
+      `- round: ${round + 1}/${maxRounds}${pressure}`,
+      `- NEXT: ${next}`,
+    ].join('\n')
+  }
 
   let previewTimer: ReturnType<typeof setTimeout> | undefined
   let previewText = ''
@@ -439,6 +469,7 @@ const runExchange = async (
             }
           }
           if (bad) failed = true
+          if (action.tool === 'typecheck') lastTypecheck = bad ? 'failed' : 'ok'
           if (running) {
             toolsRun++
             wrote ||= action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm'
@@ -454,7 +485,7 @@ const runExchange = async (
               nudges++
               retry = true
               msgs.push({ role: 'assistant', content: reply })
-              msgs.push({ role: 'user', content: nudgeMessage('continue', deniesToolAccess(action.arg)) })
+              msgs.push({ role: 'user', content: lastTypecheck === 'failed' ? fixVerifyMsg : nudgeMessage('continue', deniesToolAccess(action.arg)) })
             }
             break
           }
@@ -471,7 +502,7 @@ const runExchange = async (
             msgs.push({
               role: 'user',
               content: mustWrite
-                ? `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\n${writeMsg()}`
+                ? `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\n${progressBlock(tools, round)}\n\n${writeMsg()}`
                 : `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nSummarize the result for the user in plain text. No tool markers. If something failed, say what failed clearly.`,
             })
             const res = await askLLM(msgs, [])
@@ -516,8 +547,8 @@ const runExchange = async (
         msgs.push({
           role: 'user',
           content: stillMustWrite
-            ? `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${writeMsg()}`
-            : `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\nContinue. Use @done when finished.`,
+            ? `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${progressBlock(tools, round)}\n\n${writeMsg()}`
+            : `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${progressBlock(tools, round)}\n\nContinue the loop (ACT -> OBSERVE -> repeat). Use @done only when the task is fully done and verified.`,
         })
         continue
       }

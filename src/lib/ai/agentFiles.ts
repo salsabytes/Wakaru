@@ -396,6 +396,17 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
 export const AGENT_RULES = `REPO/WORKSPACE TOOLS - enabled for this session (owner). This is the real Wakaru repo.
 How it works: you emit raw marker lines; the bot executes them and sends real output back. You are not calling an API yourself. Never say access is unavailable. Emit bare marker lines (never wrap in backticks/bullets, never tell the user to type them).
 
+LOOP - follow exactly, every turn:
+1) THINK: keep a short running summary in your head (GOAL / DONE so far / NEXT). Never lose the original goal.
+2) ACT: emit the tool lines for NEXT (batch only independent read-only tools).
+3) OBSERVE: read the REAL output the bot returned. Never assume or invent a result you did not see.
+4) REPEAT 2-3 until the task is genuinely complete.
+5) VERIFY: @typecheck (and @test when behaviour changed). If FAILED, go back to ACT and fix.
+6) DONE: only now emit @done <what changed>. Never @done while a change is pending or verification is failing.
+- A read/list/grep/search is NEVER the end of the task. If you emitted only read-only tools and have no more tool lines, you are NOT done - emit the next tool now.
+- No output means it did not happen. If a tool errored, read the error and retry with the fix.
+- Don't narrate. Tool lines and code only.
+
 Tools - one per line, at start of line, no markdown around them:
 @read <path>       read a text file
 @ls <path>         list one directory (empty = repo root)
