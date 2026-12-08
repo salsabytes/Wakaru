@@ -1,6 +1,6 @@
 import { askLLM, type AiFileInput, type AiImage, type AiResult, type ChatMsg } from '../../../lib/ai/llm.ts'
 import { sendCarousel } from '../../../lib/wa/buttons.ts'
-import { asksForListing, createFileTools, ensureListingShown, parseAgentActions, repoNudge, runAgentAction, wantsCodeChange, REPO_ROOT, type FileTools } from '../../../lib/ai/agentFiles.ts'
+import { asksForCommand, asksForListing, asksForTests, changeStillPending, createFileTools, ensureListingShown, parseAgentActions, repoNudge, runAgentAction, wantsCodeChange, wroteOnlyTests, REPO_ROOT, type FileTools } from '../../../lib/ai/agentFiles.ts'
 import { parseFileBlocks } from '../../../lib/ai/aiCodegen.ts'
 import { sendRepoPath } from '../../../lib/ai/agentSend.ts'
 // (agent tool loop handles code changes; no separate codegen fallback)
@@ -267,15 +267,18 @@ const runExchange = async (
   let refusalFixed = false
   let nudges = 0
   let wrote = false
-  let wroteCommand = false
+  const wrotePaths: string[] = []
   let images: AiImage[] | undefined
-  // "fitur/command" means a handler under src/commands, never a test file.
-  const wantsCmd = /\b(?:fitur|feature|command|perintah|cmd)\b/i.test(firstUserText)
-  const wantsTests = /\b(?:unit ?tests?|test ?files?|testnya|tesnya|tulis(?:in)?\s+(?:unit\s+)?tests?|bikin(?:in)?\s+(?:unit\s+)?tests?|buat(?:in)?\s+(?:unit\s+)?tests?|with\s+tests?|beserta\s+tests?)\b/i.test(firstUserText)
-  const changePending = (): boolean => wantsChange && (!wrote || (wantsCmd && !wroteCommand))
+  // A "command" ask can be create OR fix. Only a command/feature that landed
+  // as bare test files keeps the change pending - a one-line fix in src/lib
+  // (the real cause behind the command) counts as done.
+  const wantsCmd = asksForCommand(firstUserText)
+  const wantsTests = asksForTests(firstUserText)
+  const changePending = (): boolean =>
+    changeStillPending({ wantsChange, wantsCmd, wantsTests, wrote, written: wrotePaths })
   const writeMsg = (): string =>
-    wantsCmd && wrote && !wroteCommand
-      ? 'You wrote only test/ or non-command files, but the user asked for a FEATURE/COMMAND, not a test. Do NOT write under test/. Create the command under src/commands/<category>/<name>.ts (e.g. src/commands/main/test.ts) with the real run(ctx), then @typecheck and @done.'
+    wantsCmd && !wantsTests && wroteOnlyTests(wrotePaths)
+      ? 'You wrote only test/ files, but the user asked for a FEATURE/COMMAND, not a test. Do NOT write under test/. Create the command under src/commands/<category>/<name>.ts (e.g. src/commands/main/test.ts) with the real run(ctx), then @typecheck and @done.'
       : writeNowMessage()
 
   let previewTimer: ReturnType<typeof setTimeout> | undefined
@@ -413,8 +416,10 @@ const runExchange = async (
           if (!canWrite && (action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm' || action.tool === 'sh')) {
             out = `[${action.tool}] error: ${action.tool === 'sh' ? 'terminal' : 'write'} not allowed for this request (read/explain only). Ask the user to confirm changes with @repo if needed.`
             failed = true
-          } else if (wantsChange && wantsCmd && !wantsTests && (action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm') && action.arg.startsWith('test/')) {
-            out = `[${action.tool}] error: this is a FEATURE/COMMAND request, not a test. Create the command at src/commands/<category>/<name>.ts with a real run(ctx); do NOT write under test/.`
+          } else if (wantsChange && wantsCmd && !wantsTests && action.tool === 'write' && action.arg.startsWith('test/') && !(await tools.exists(action.arg))) {
+            // Only block CREATING the feature as a new test file. Editing or
+            // removing an existing test/ file is a legitimate fix/cleanup.
+            out = `[${action.tool}] error: this is a FEATURE/COMMAND request, not a test. Create the command at src/commands/<category>/<name>.ts with a real run(ctx); do NOT create it under test/.`
             failed = true
           } else if (action.tool === 'send') {
             out = await sendRepoPath(ctx, tools.root, action.arg)
@@ -434,10 +439,10 @@ const runExchange = async (
             }
           }
           if (bad) failed = true
-          if (!bad && (action.tool === 'write' || action.tool === 'edit') && action.arg.startsWith('src/commands/')) wroteCommand = true
           if (running) {
             toolsRun++
             wrote ||= action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm'
+            if (!bad && (action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm')) wrotePaths.push(action.arg)
             liveStatus = ''
             liveTail = ''
             logStep(`${bad ? '?' : '?'} ${stepLabel(action.tool, (action as any).arg || '')}`)
@@ -475,20 +480,30 @@ const runExchange = async (
               const fin = parseAgentActions(sum)
               for (const b of parseFileBlocks(sum)) fin.actions.push({ tool: 'write', arg: b.path, content: b.content })
               let changed = false
-              let commandWritten = wroteCommand
+              const finPaths: string[] = []
               for (const act of fin.actions.slice(0, 6)) {
                 if (act.tool !== 'write' && act.tool !== 'edit' && act.tool !== 'rm') continue
                 if (!canWrite) break
-                if (wantsCmd && !wantsTests && act.arg.startsWith('test/')) continue
+                if (wantsCmd && !wantsTests && act.tool === 'write' && act.arg.startsWith('test/') && !(await tools.exists(act.arg))) continue
                 const out = await runAgentAction(tools, act)
                 if (!/^\[\w+\] error:/m.test(out)) {
                   changed = true
-                  if ((act.tool === 'write' || act.tool === 'edit') && act.arg.startsWith('src/commands/')) commandWritten = true
+                  finPaths.push(act.arg)
                 }
               }
-              if (changed && (!wantsCmd || commandWritten)) { wrote = true; wroteCommand = commandWritten; await done(); return { text: finish('Perubahan diterapkan. Menjalankan verifikasi...'), toolsRun, images } }
+              if (changed) {
+                wrote = true
+                wrotePaths.push(...finPaths)
+                if (!changePending()) { await done(); return { text: finish('Perubahan diterapkan. Menjalankan verifikasi...'), toolsRun, images } }
+              }
               await done()
-              return { text: finish(wantsCmd ? 'Aku belum berhasil membuat fitur/command-nya (bukan file test). Coba kirim ulang perintahnya ya.' : 'Aku belum berhasil membuat file apa pun. Coba kirim ulang perintahnya ya.'), toolsRun, images }
+              return {
+                text: finish(wroteOnlyTests(wrotePaths)
+                  ? 'Aku belum berhasil membuat fitur/command-nya (bukan file test). Coba kirim ulang perintahnya ya.'
+                  : 'Aku belum berhasil menerapkan perubahannya. Coba kirim ulang perintahnya ya.'),
+                toolsRun,
+                images,
+              }
             }
             if (sum) { await done(); return { text: finish(sum), toolsRun, images } }
           } catch {}

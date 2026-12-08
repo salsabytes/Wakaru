@@ -4,7 +4,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  asksForCommand,
   asksForListing,
+  asksForTests,
+  changeStillPending,
   createFileTools,
   ensureListingShown,
   parseAgentActions,
@@ -12,6 +15,7 @@ import {
   repoNudge,
   runAgentAction,
   wantsCodeChange,
+  wroteOnlyTests,
 } from '../../../src/lib/ai/agentFiles.ts'
 
 const withRepo = async (fn: (root: string) => Promise<void>): Promise<void> => {
@@ -249,6 +253,43 @@ test('a change request is not finished by reading or chatting', () => {
   assert.equal(repoNudge('Aku lanjutkan pembuatan fitur setelah memastikan struktur.', 1, true), 'continue')
   // already wrote: a normal summary is fine
   assert.equal(repoNudge('Fitur test sudah jadi, typecheck dan test lolos.', 2, false), null)
+})
+
+test('a fix request is finished by a real write, even outside src/commands', () => {
+  const base = { wantsChange: true, wantsCmd: true, wantsTests: false, wrote: true }
+  // old rule demanded a src/commands write, so fixing the real cause in a lib
+  // helper never counted and the agent kept being told to write a command file
+  assert.equal(changeStillPending({ ...base, written: ['src/lib/ai/agentFiles.ts'] }), false)
+  assert.equal(changeStillPending({ ...base, written: ['src/commands/main/test.ts'] }), false)
+  // a feature that only landed as a test file is still pending
+  assert.equal(changeStillPending({ ...base, written: ['test/x.test.ts'] }), true)
+  // explicit test request: test files are the deliverable
+  assert.equal(changeStillPending({ ...base, wantsTests: true, written: ['test/x.test.ts'] }), false)
+  // nothing written yet
+  assert.equal(changeStillPending({ ...base, wrote: false, written: [] }), true)
+  // read/explain requests are never held open by this rule
+  assert.equal(changeStillPending({ ...base, wantsChange: false, wrote: false, written: [] }), false)
+  assert.equal(wroteOnlyTests([]), false)
+})
+
+test('a command ask is not automatically a create request', () => {
+  assert.equal(asksForCommand('ubah command test yang barusan kamu bikin, errornya di reply'), true)
+  assert.equal(asksForCommand('jelasin cara kerja handler .ai'), false)
+  assert.equal(asksForTests('ubah command test errornya di reply'), false)
+  assert.equal(asksForTests('bikin command cuaca beserta tests'), true)
+})
+
+test('exists only reports real files inside the repo', async () => {
+  await withRepo(async (root) => {
+    const tools = await createFileTools(root)
+    try {
+      assert.equal(await tools.exists('src/a.ts'), true)
+      assert.equal(await tools.exists('src/nope.ts'), false)
+      assert.equal(await tools.exists('../outside.txt'), false)
+    } finally {
+      await tools.dispose()
+    }
+  })
 })
 
 test('a listing summary never hides the real structure', () => {

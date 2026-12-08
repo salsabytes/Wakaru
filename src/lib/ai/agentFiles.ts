@@ -154,6 +154,7 @@ export interface FileTools {
   root: string
   list(rel?: string, recursive?: boolean): Promise<string>
   read(rel: string): Promise<string>
+  exists(rel: string): Promise<boolean>
   grep(pattern: string): Promise<string>
   write(rel: string, content: string): Promise<string>
   edit(rel: string, search: string, replace: string): Promise<string>
@@ -242,6 +243,14 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
       : text
     readCache.set(safe, out)
     return out
+  }
+
+  const exists = async (rel: string): Promise<boolean> => {
+    let safe: string
+    try { safe = normalizeRel(root, rel, 'read') } catch { return false }
+    if (!safe) return false
+    const st = await stat(absOf(safe)).catch(() => null)
+    return !!st?.isFile()
   }
 
   const grep = async (pattern: string): Promise<string> => {
@@ -381,7 +390,7 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
     await rm(backupDir, { recursive: true, force: true }).catch(() => {})
   }
 
-  return { root, list, read, grep, write, edit, remove, gitStatus, typecheck, test, sh, written, rollback, dispose }
+  return { root, list, read, exists, grep, write, edit, remove, gitStatus, typecheck, test, sh, written, rollback, dispose }
 }
 
 export const AGENT_RULES = `REPO/WORKSPACE TOOLS - enabled for this session (owner). This is the real Wakaru repo.
@@ -415,7 +424,7 @@ Rules:
 - Read/research is wider: you MAY @read/@grep node_modules (e.g. baileys types/lib) to learn real APIs. Never write there.
   - Terminal: @sh gives a real shell in the repo root (git, npm scripts, grep, node -e, etc.). It is blocked for install/network/destructive commands. On Windows it is PowerShell (use ";" not "&&"). Prefer @typecheck/@test/@status when they fit.
   - Finish end-to-end in the same turn: complete the requested change, run @typecheck/@test as needed, fix failures, then @done with the concrete result. Never stop after a partial edit.
-  - After writing, run @typecheck and fix real errors. Run @test when behaviour changed. If FAILED, fix first - never @done while failing. Rollback is automatic on verification failure.
+  - After writing, run @typecheck and fix real errors. Run @test when behaviour changed. If FAILED, fix first - never @done while failing. Nothing is rolled back for you: the edited files stay on disk, so a failed check must end with a corrected file, not an abandoned edit.
   - Do not claim edit/write failed unless you actually emitted a tool and got a real error. If a tool errors, show the error and retry with the corrected path/block.
 - Command files: default export \`{ name, desc?, aliases?, run(ctx) } satisfies Command\` in src/commands/<category>/, auto-registered.
 - A feature/command request ("fitur"/"feature"/"command"/"perintah") means CREATE src/commands/<category>/<name>.ts with the real run(ctx). NEVER satisfy it with files under test/ - test/ is only for tests when the user explicitly asks for tests, and the feature name being "test" does not make it a test file.
@@ -448,6 +457,35 @@ export const wantsCodeChange = (text: string): boolean => {
   const t = String(text ?? '')
   return !asksForListing(t) && REPO_CHANGE.test(t)
 }
+
+// A "command/fitur" message is either CREATE (new handler) or FIX (existing one).
+// The agent loop used to treat both the same and demanded a src/commands write,
+// so fixing a one-line cause in src/lib never satisfied it and the model kept
+// being told to write a command file instead - it looked like refusing to fix.
+const CMD_NOUN = /\b(?:fitur|feature|command|perintah|cmd)\b/i
+const CMD_TESTS =
+  /\b(?:unit ?tests?|test ?files?|testnya|tesnya|tulis(?:in)?\s+(?:unit\s+)?tests?|bikin(?:in)?\s+(?:unit\s+)?tests?|buat(?:in)?\s+(?:unit\s+)?tests?|with\s+tests?|beserta\s+tests?)\b/i
+
+export const asksForCommand = (text: string): boolean => CMD_NOUN.test(String(text ?? ''))
+export const asksForTests = (text: string): boolean => CMD_TESTS.test(String(text ?? ''))
+
+/** True when every file the agent touched lives under test/ (feature written as a test). */
+export const wroteOnlyTests = (paths: string[]): boolean =>
+  paths.length > 0 && paths.every((p) => p.startsWith('test/'))
+
+/**
+ * A change request is unfinished when nothing was written, or when a command/feature
+ * only landed as test files. Any write outside test/ counts: the real cause may be a
+ * src/lib helper the command uses, and forcing src/commands/ is what made the agent
+ * refuse to touch it.
+ */
+export const changeStillPending = (o: {
+  wantsChange: boolean
+  wantsCmd: boolean
+  wantsTests: boolean
+  wrote: boolean
+  written: string[]
+}): boolean => o.wantsChange && (!o.wrote || (o.wantsCmd && !o.wantsTests && wroteOnlyTests(o.written)))
 
 const LISTING_ASK =
   /\b(?:tunjuk(?:in|kan)?|tampil(?:in|kan)?|lihat(?:in|kan)?|liat|show|kasih|kasi|kirim|send|cetak|print|gambarin|gambarkan)\b[^\n]{0,25}\b(?:(?:folder|direktori|directory)(?:nya|mu|ku)?|struktur|structure|tree|repo(?:nya)?|isi\s+repo)\b|\b(?:struktur|structure)\b[^\n]{0,15}\b(?:(?:folder|direktori|directory)(?:nya|mu|ku)?|repo(?:nya)?|project|proyek|kode|code)\b|\b(?:daftar|list)\s+(?:file|(?:folder|direktori)(?:nya|mu|ku)?|directory)\b|\bisi\s+(?:repo|(?:folder|direktori)(?:nya|mu|ku)?|project|proyek)\b|\b(?:repo|project|proyek)\s+(?:ini\s+)?(?:isinya|struktur|apa\s+saja)\b|\btree\b|(?:cek|check|periksa)\s+(?:(?:folder|direktori|directory)(?:nya|mu|ku)?|struktur|tree)\b/i

@@ -7,6 +7,7 @@ const stub = (over: Partial<FileTools> = {}): FileTools => ({
   root: '.',
   list: async () => '',
   read: async () => '',
+  exists: async () => false,
   grep: async () => '',
   write: async () => 'wrote',
   edit: async () => 'edited',
