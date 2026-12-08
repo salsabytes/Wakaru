@@ -424,7 +424,7 @@ Rules:
 - Questions about THIS repo start with @read/@grep; general chat questions answer normally.`
 
 const REPO_STALL =
-  /(akses|access|tidak bisa|nggak bisa|tidak tersedia|ga tersedia|nggak tersedia|tak tersedia|belum (?:bisa|tersedia)|let me|aku cek|saya cek|akan (?:aku|saya) cek|i'?ll (?:check|look)|i will (?:check|look))/i
+  /(akses|access|tidak bisa|nggak bisa|tidak tersedia|ga tersedia|nggak tersedia|tak tersedia|belum (?:bisa|tersedia|mendapatkan|menerima|melihat)|aku (?:akan|perlu|mau|belum)\b|let me|aku cek|saya cek|akan (?:aku|saya) cek|i'?ll (?:check|look|make|create|update|edit|verify)|i will (?:check|look|make|create|update|edit|verify))/i
 const REPO_CLAIM =
   /(sudah|udah|telah)\s+(?:aku\s+)?(?:hapus|bikin|buat|tambah|ubah|ganti|benerin|perbaiki|delete|remove|inventaris|listing|daftar|tampilkan|tunjukkan|periksa|cek|beres)|\b(?:dihapus|dibuat|ditambah|diubah|diperbaiki|diperiksa|deleted|removed|fixed|patched|beres|inventaris|listing|daftar|struktur|periksa|ditemukan|dikelilingi|terdalam|tersisa)\b/i
 const REPO_LISTING = /(inventaris|listing|daftar|struktur|folder|direktori|directory|tree)/i
