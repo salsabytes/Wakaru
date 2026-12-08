@@ -144,6 +144,15 @@ const DENIES_TOOL_ACCESS =
 
 const deniesToolAccess = (text: string): boolean => DENIES_TOOL_ACCESS.test(String(text || ''))
 
+// The model sometimes answers by asking the USER to paste repo code ("kirim teks
+// asli CommandContext", "tanpa itu aku tidak bisa patch", "aku tidak akan mengarang").
+// The files are in the repo and @read/@grep/@typecheck can fetch them, so treat this
+// as a refusal to use tools and force a self-read nudge instead of returning it.
+const ASKS_USER_FOR_CODE =
+  /(?:kirim|kirimin|tempel|paste|kasih|kasi|beri|tunjuk(?:in|kan)?|tampil(?:in|kan)?|share|send|provide|butuh|perlu|membutuhkan|need|minta)\b[^\n]{0,80}\b(?:teks asli|kode asli|isi (?:file|kode)|deklarasi|declaration|signature|source code|snippet|potongan kode|baris \d+|line \d+|object(?:nya)?|definisi|implementasi(?:nya)?)\b|tanpa (?:itu|teks|kode|konteks|informasi)[^\n]{0,50}(?:tidak|nggak|gak|ga|enggak) (?:bisa|mampu)|(?:tidak|nggak|gak|ga) akan (?:mengarang|menebak|berasumsi)|\baku (?:butuh|perlu) (?:lihat|baca|teks|kode|deklarasi)\b/i
+
+const asksUserForCode = (text: string): boolean => ASKS_USER_FOR_CODE.test(String(text || ''))
+
 // Baileys no longer delivers interactive lists/buttons via sock.sendMessage; they
 // must go through relayMessage (see src/lib/wa/buttons.ts: sendList/sendButtons/
 // sendCarousel). Flag a command that builds a list/button payload and sends it
@@ -190,9 +199,14 @@ const needsResearch = (reply: string, history: ChatMsg[], userText: string): boo
   return false
 }
 
-const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'research', denial: boolean): string => {
+const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'research' | 'selfread', denial: boolean): string => {
   if (nudge === 'listing') {
     return 'List it now with a real tool (@ls -r . for full structure) then answer with the paths exactly as returned (```txt tree). Do not invent.'
+  }
+  if (nudge === 'selfread') {
+    return 'The repo is right here and the bot executes every @tool line for real. Do NOT ask the user to paste code, a type declaration, or a file - @read/@grep can fetch it yourself. ' +
+      'If there is a TypeScript error, run @typecheck to get the exact file:line, then @read those files. To find a type/declaration or the objects that break it, @grep the type name or a failing property (e.g. @grep CommandContext). ' +
+      'Read the real code now and act on it. Asking the user for repo source is not allowed while @read/@grep/@typecheck are available.'
   }
   if (nudge === 'research') {
     return 'Do not guess, do not narrate, and do not give a confident final answer yet. Emit tool lines now. 1) @read/@grep the real local code and a working example in this repo (and relevant node_modules types/lib for API shape, reference only). 2) @search the web for current docs/issues/behavior, then @fetch the best sources. Base your answer on evidence and name the files/URLs you checked. Only then @done.'
@@ -404,11 +418,13 @@ const runExchange = async (
         const denial = deniesToolAccess(reply) ||
           /status fitur|belum akan mengklaim|tool.{0,20}(edit|write|typecheck|test).{0,30}(tidak|unavailable)|belum berhasil (?:dibuat|diterapkan|diubah)|tidak ada operasi (?:edit|write|tulis)|executor (?:repo|repository) (?:tidak|nggak|belum)|tidak akan mengarang/i.test(reply)
         const stalled = denial && toolsRun === 0
-        const missingResearch = !nudge && needsResearch(reply, msgs, firstUserText)
-        if ((nudge || (denial && unfinished) || stalled || missingResearch) && nudges < maxNudges && round < lastRound) {
+        // Asking the user to paste repo code is a tool refusal too: force a self-read.
+        const selfRead = !nudge && asksUserForCode(reply)
+        const missingResearch = !nudge && !selfRead && needsResearch(reply, msgs, firstUserText)
+        if ((nudge || (denial && unfinished) || stalled || selfRead || missingResearch) && nudges < maxNudges && round < lastRound) {
           nudges++
           msgs.push({ role: 'assistant', content: reply })
-          msgs.push({ role: 'user', content: nudgeMessage(nudge || (missingResearch ? 'research' : (unfinished ? 'continue' : 'stall')), denial) })
+          msgs.push({ role: 'user', content: nudgeMessage(selfRead ? 'selfread' : (nudge || (missingResearch ? 'research' : (unfinished ? 'continue' : 'stall'))), denial) })
           continue
         }
         // A change is unfinished: never let reads/lists end the turn. Keep pushing
