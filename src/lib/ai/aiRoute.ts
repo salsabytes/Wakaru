@@ -41,7 +41,7 @@ const WRITE_WORD = /\b(bikin(?:in|kan)?|buat(?:in|kan)?|tambah(?:in|kan)?|hapus|
 const OUTSIDE_HINT = /\b(hp|handphone|laptop|pc|komputer|android|iphone|galeri|kamera|foto(?:ku|mu)?|drive|icloud|gdrive|windows explorer|finder|file manager)\b/i
 export const TOPIC_BREAK = /\b(ganti topik|ngobrol aja|ngobrol lain|cerita|curhat|puisi|jokes|lelucon|lupakan|abaikan|udah deh|cukup|makasih|terima kasih|thanks|bye|dadah|ngomongin lain)\b/i
 export const CONTINUE_HINT =
-  /\b(stylenya|style|desain(?:nya)?|design|warnanya|warna|tampilan(?:nya)?|layout|ui|font|teksnya|judulnya|posisi(?:nya)?|geser|jangan gitu|gitu ja|kayak tadi|yang tadi|edit ulang|ulang(?:i|in)?|revisi|kurang pas|belum pas|masih salah|terlalu|agak|sedikit|tambahin|kurangin)\b/i
+  /\b(stylenya|style|desain(?:nya)?|design|warnanya|warna|tampilan(?:nya)?|layout|ui|font|teksnya|judulnya|posisi(?:nya)?|geser|jangan gitu|gitu ja|kayak tadi|yang tadi|edit ulang|ulang(?:i|in)?|revisi|kurang pas|belum pas|masih salah|terlalu|agak|sedikit|tambahin|kurangin|coba|cobain|tes|test|preview|demo|jalanin|run)\b/i
 const BOT_ACTION_HINT = /\b(sticker|stiker|download|unduh|ytmp3|ytmp4|play|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|twitter|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|hd\b|upscale|brat|toimg|toaudio|menu|wiki)\b/i
 
 export const isStandaloneBuild = (text: string): boolean => STANDALONE_BUILD.test(String(text ?? ''))
@@ -90,7 +90,8 @@ const INTENT_SYS: ChatMsg = {
     '- "fiturnya apa aja" / "bisa apa aja" / "list command" / "what can you do" = chat: answer from the available-commands list already in context, NEVER repo_read. Only a named target ("fitur .stats", "command stats error", "kode/handler ...", "src/...") makes it repo_read/repo_edit.',
     '- Recent context is evidence, not intent: only treat it as the topic when the message actually continues it. A brand-new question is a new topic.',
     '- "struktur folder" about repo/workspace = repo_read; "struktur folder HP/drive" = chat/clarify. Generic "benerin error" with no repo context = clarify.',
-    '- active_repo_task yes + short follow-up/continuation ("lanjut", "fix lagi", "hapus command tadi") => repo_read/repo_edit. If clearly new topic, choose that topic.',
+    '- active_repo_task yes + short follow-up/continuation ("lanjut", "iya", "coba", "tes", "preview", "kirim coba", "fix lagi", "hapus command tadi") => repo_read/repo_edit (continue the task), NOT bot_action/chat. If clearly new topic, choose that topic.',
+    '- "bikin/tambah command/fitur .nama di repo/Wakaru" = repo_edit. Follow-up "coba/tes/kirim percobaan" after that means test/continue the repo task, not a standalone bot_action.',
     '- If mode_override=repo: intent MUST be repo_read or repo_edit (needs.write=true when the user wants a change). If mode_override=chat: NEVER choose repo_read/repo_edit.',
     '- Use clarify with ONE short helpful question when the referent or scope is genuinely unclear (e.g. "edit yang tadi" with no earlier output). Bias: when unsure, prefer chat over repo_edit; prefer repo_read over repo_edit if user just wants to see/explain.',
   ].join('\n'),

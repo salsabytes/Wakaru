@@ -519,6 +519,18 @@ export default {
     const repoEnabled = ctx.isOwner && !imageSearchReq
     const prevTask = getTask(histKey)
     const continuingRepoTask = !!(prevTask && prevTask.status === 'active' && isActiveRepoTask(histKey))
+    if (continuingRepoTask && !TOPIC_BREAK.test(query) && !forced) {
+      const q = query.trim()
+      const explicitBotTarget = /\b(stiker|sticker|download|unduh|ytmp3|ytmp4|play\b|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|upscale|brat|toimg|toaudio|menu|wiki|ping)\b/i.test(q)
+      const follow =
+        /^(iya|ya|yap|yoi|ok|oke|gas|lanjut|sip|boleh|coba|cobain|tes|test|preview|demo|run|jalanin|kirim|send)(\b.*)?$/i.test(q) ||
+        (q.length <= 60 && CONTINUE_HINT.test(q))
+      const botty = decision.intent === 'bot_action' || decision.intent === 'chat'
+      if (follow && botty && !explicitBotTarget) {
+        const intent = prevTask?.needsWrite || wantsCodeChange(prevTask?.goal || '') ? 'repo_edit' : 'repo_read'
+        decision = { ...decision, intent, reason: `${decision.reason} (continue active repo task)`, needs: { ...decision.needs, repo: true, write: intent === 'repo_edit', bot: false } }
+      }
+    }
     const wantsChangeReq = wantsCodeChange(query) || decision.intent === 'repo_edit'
     const explainReq = /(jelas(?:in|kan)|explain|gimana cara|bagaimana cara|cara kerja|how (?:do|does|to|it))/i.test(query)
     let canWrite = repoEnabled && (
