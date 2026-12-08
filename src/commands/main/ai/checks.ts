@@ -95,22 +95,26 @@ export const previewIssues = (html: string): string[] => {
 export const runChecks = async (checks: Check[]): Promise<CheckResult[]> => {
   const out: CheckResult[] = []
   for (const c of checks) {
-    const r =
-      c.kind === 'run'
-        ? await runCode(c.code)
-        : c.kind === 'url'
-          ? await probeUrl(c.code)
-          : await checkCode(c.kind, c.code)
-    let ok = r.ok
-    let text = describe(c.kind, r)
-    if (c.kind === 'html') {
-      const issues = previewIssues(c.code)
-      if (issues.length) {
-        ok = false
-        text += '\npreview would break inside the WhatsApp HTML card (offline sandbox):\n' + issues.map((i) => `- ${i}`).join('\n')
+    try {
+      const r =
+        c.kind === 'run'
+          ? await runCode(c.code)
+          : c.kind === 'url'
+            ? await probeUrl(c.code)
+            : await checkCode(c.kind, c.code)
+      let ok = r.ok
+      let text = describe(c.kind, r)
+      if (c.kind === 'html') {
+        const issues = previewIssues(c.code)
+        if (issues.length) {
+          ok = false
+          text += '\npreview would break inside the WhatsApp HTML card (offline sandbox):\n' + issues.map((i) => `- ${i}`).join('\n')
+        }
       }
+      out.push({ kind: c.kind, ok, text })
+    } catch (err) {
+      out.push({ kind: c.kind, ok: false, text: `[check-${c.kind}] error: ${(err as Error).message}` })
     }
-    out.push({ kind: c.kind, ok, text })
   }
   return out
 }

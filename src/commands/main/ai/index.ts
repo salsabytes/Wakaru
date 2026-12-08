@@ -403,6 +403,7 @@ const runExchange = async (
     const checks = parsed.checks.length ? parsed.checks : autoChecks(reply)
     if (checks.length) {
       await ensure()
+      await show(await tx('aiThinking'))
       const checked = await runChecks(checks)
       lines = checked.map((r) => `${r.ok ? '?' : '?'} ${checkLabel(r.kind)}`)
       if (round === lastRound) { await done(); return { text: finish(clean || checked.map((r) => r.text).join('\n')), toolsRun, images } }

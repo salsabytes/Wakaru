@@ -33,15 +33,34 @@ const runNode = (args: string[], cwd: string, timeoutMs: number): Promise<Sandbo
     let stdout = ''
     let stderr = ''
     let timedOut = false
+    let settled = false
+    const finish = (result: SandboxResult): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(killTimer)
+      resolve(result)
+    }
     const child = spawn(process.execPath, args, {
       cwd,
       env: process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
+    let killTimer: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill()
+      try { child.kill() } catch {}
+      // Hard fallback: if the process never closes after kill, resolve anyway.
+      killTimer = setTimeout(() => {
+        finish({
+          ok: false,
+          exitCode: null,
+          stdout: clip(stdout),
+          stderr: clip((stderr ? stderr + '\n' : '') + `[timeout after ${timeoutMs}ms]`),
+          timedOut: true,
+        })
+      }, 1500)
     }, timeoutMs)
     child.stdout.on('data', (d: Buffer) => {
       if (stdout.length < OUT_MAX * 2) stdout += d.toString()
@@ -50,14 +69,12 @@ const runNode = (args: string[], cwd: string, timeoutMs: number): Promise<Sandbo
       if (stderr.length < OUT_MAX * 2) stderr += d.toString()
     })
     child.on('error', (err) => {
-      clearTimeout(timer)
-      resolve({ ok: false, exitCode: null, stdout: clip(stdout), stderr: clip(String(err)) })
+      finish({ ok: false, exitCode: null, stdout: clip(stdout), stderr: clip(String(err)) })
     })
     child.on('close', (code) => {
-      clearTimeout(timer)
       const exitCode = code ?? null
       const err = timedOut ? (stderr ? stderr + '\n' : '') + `[timeout after ${timeoutMs}ms]` : stderr
-      resolve({ ok: !timedOut && exitCode === 0, exitCode, stdout: clip(stdout), stderr: clip(err), ...(timedOut ? { timedOut } : {}) })
+      finish({ ok: !timedOut && exitCode === 0, exitCode, stdout: clip(stdout), stderr: clip(err), ...(timedOut ? { timedOut } : {}) })
     })
   })
 
