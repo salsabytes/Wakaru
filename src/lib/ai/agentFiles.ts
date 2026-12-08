@@ -17,22 +17,36 @@ const GREP_FILES_MAX = 3000
 const GREP_MATCH_MAX = 120
 const LIST_MAX = 400
 
-const DENY_DIRS = ['.git', 'node_modules', 'sessions', 'data', 'bin', 'native/sticker/target', 'native/audio/target']
-const DENY_FILES = new Set(['config.json', 'package-lock.json'])
+// Never readable: secrets, runtime state, and build outputs.
+const DENY_READ_DIRS = ['.git', 'sessions', 'data', 'bin', 'native/sticker/target', 'native/audio/target']
+const DENY_READ_FILES = new Set(['config.json'])
+
+// Never writable: everything above, plus node_modules and lockfile.
+// Reading node_modules is still allowed for API research.
+const DENY_WRITE_DIRS = ['.git', 'node_modules', 'sessions', 'data', 'bin', 'native/sticker/target', 'native/audio/target']
+const DENY_WRITE_FILES = new Set(['config.json', 'package-lock.json'])
 
 const clean = (p: string): string => p.replace(/\\/g, '/')
 
-const isDenied = (rel: string): boolean => {
+const isDeniedRead = (rel: string): boolean => {
   const r = clean(rel)
   const base = r.split('/').pop() ?? ''
   if (base === '.env' || base.startsWith('.env.')) return true
-  if (DENY_FILES.has(r) || DENY_FILES.has(base)) return true
-  return DENY_DIRS.some((d) => r === d || r.startsWith(d + '/'))
+  if (DENY_READ_FILES.has(r) || DENY_READ_FILES.has(base)) return true
+  return DENY_READ_DIRS.some((d) => r === d || r.startsWith(d + '/'))
+}
+
+const isDeniedWrite = (rel: string): boolean => {
+  const r = clean(rel)
+  const base = r.split('/').pop() ?? ''
+  if (base === '.env' || base.startsWith('.env.')) return true
+  if (DENY_WRITE_FILES.has(r) || DENY_WRITE_FILES.has(base)) return true
+  return DENY_WRITE_DIRS.some((d) => r === d || r.startsWith(d + '/'))
 }
 
 const WRITE_DIRS = ['src/', 'test/']
 const WRITE_FILES = new Set(['README.md', 'README.id.md', 'README.ja.md', 'AGENTS.md', 'CONTRIBUTING.md', 'flowchart.md'])
-const canWritePath = (rel: string): boolean => WRITE_DIRS.some((d) => rel.startsWith(d)) || WRITE_FILES.has(rel)
+const canWritePath = (rel: string): boolean => (WRITE_DIRS.some((d) => rel.startsWith(d)) || WRITE_FILES.has(rel)) && !isDeniedWrite(rel)
 
 const TEXT_EXT = new Set(['.ts', '.js', '.mjs', '.cjs', '.json', '.md', '.yml', '.yaml', '.sh', '.rs', '.toml', '.html', '.css', '.txt'])
 
@@ -58,7 +72,7 @@ const relOf = (root: string, abs: string): string => clean(relative(root, abs))
 
 export class AgentPathError extends Error {}
 
-const normalizeRel = (root: string, input: string): string => {
+const normalizeRel = (root: string, input: string, mode: 'read' | 'write' = 'read'): string => {
   let raw = String(input ?? '').trim().replace(/^["'`]+|["'`]+$/g, '')
   if (!raw) throw new AgentPathError('empty path')
   // Normalize Windows separators so path checks stay stable across OSes.
@@ -68,17 +82,20 @@ const normalizeRel = (root: string, input: string): string => {
   const rel = relOf(root, abs)
   if (!rel || rel === '.') return ''
   if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw new AgentPathError('path escapes the repo')
-  if (isDenied(rel)) throw new AgentPathError(`blocked path: ${rel}`)
+  const denied = mode === 'write' ? isDeniedWrite(rel) : isDeniedRead(rel)
+  if (denied) throw new AgentPathError(`blocked path: ${rel}`)
   return rel
 }
 
 export const resolveRepoRel = (root: string, input: string): string => normalizeRel(root, input)
-export const isDeniedPath = (rel: string): boolean => isDenied(rel)
+export const isDeniedPath = (rel: string): boolean => isDeniedRead(rel)
 
-const assertInside = async (root: string, abs: string): Promise<void> => {
+const assertInside = async (root: string, abs: string, mode: 'read' | 'write' = 'read'): Promise<void> => {
   const real = await realpath(abs).catch(() => null)
   const rel = real ? relOf(root, real) : relOf(root, abs)
   if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw new AgentPathError('path escapes the repo')
+  const denied = mode === 'write' ? isDeniedWrite(rel) : isDeniedRead(rel)
+  if (denied) throw new AgentPathError(`blocked path: ${rel}`)
 }
 
 const runCmdLive = (
@@ -173,12 +190,19 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
   }
 
   const list = async (rel = '', recursive = false): Promise<string> => {
-    const safe = String(rel ?? '').trim() ? normalizeRel(root, rel) : ''
+    const safe = String(rel ?? '').trim() ? normalizeRel(root, rel, 'read') : ''
     const abs = absOf(safe)
-    await assertInside(root, abs)
+    await assertInside(root, abs, 'read')
     const rows: string[] = []
-    const visible = (dir: string, name: string): boolean =>
-      !name.startsWith('.') && !isDenied(relOf(root, join(dir, name)))
+    const insideNodeModules = safe === 'node_modules' || safe.startsWith('node_modules/')
+    const visible = (dir: string, name: string): boolean => {
+      if (name.startsWith('.')) return false
+      const rel = relOf(root, join(dir, name))
+      if (isDeniedRead(rel)) return false
+      // Hide node_modules from top-level listings; allow it when listing inside node_modules.
+      if (!insideNodeModules && (rel === 'node_modules' || rel.startsWith('node_modules/'))) return false
+      return true
+    }
     const one = async (dir: string): Promise<string[]> =>
       (await readdir(dir, { withFileTypes: true }))
         .filter((e) => visible(dir, e.name))
@@ -201,12 +225,12 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
   }
 
   const read = async (rel: string): Promise<string> => {
-    const safe = normalizeRel(root, rel)
+    const safe = normalizeRel(root, rel, 'read')
     if (!safe) throw new AgentPathError('empty path')
     const cached = readCache.get(safe)
     if (cached !== undefined) return cached
     const abs = absOf(safe)
-    await assertInside(root, abs)
+    await assertInside(root, abs, 'read')
     const st = await stat(abs)
     if (!st.isFile()) throw new AgentPathError(`not a file: ${safe}`)
     if (st.size > 2_000_000) throw new AgentPathError(`file too large: ${safe} (${st.size} bytes)`)
@@ -235,7 +259,7 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
         if (out.length >= GREP_MATCH_MAX || scanned >= GREP_FILES_MAX) return
         const abs = join(dir, e.name)
         const rel = relOf(root, abs)
-        if (e.name.startsWith('.') || isDenied(rel)) continue
+        if (e.name.startsWith('.') || isDeniedRead(rel)) continue
         if (e.isDirectory()) { await walk(abs); continue }
         if (!e.isFile() || !TEXT_EXT.has(extname(e.name).toLowerCase())) continue
         const st = await stat(abs).catch(() => null)
@@ -253,15 +277,16 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
   }
 
   const write = async (rel: string, content: string): Promise<string> => {
-    const safe = normalizeRel(root, rel)
+    const safe = normalizeRel(root, rel, 'write')
     if (!safe) throw new AgentPathError('empty path')
     if (!canWritePath(safe)) throw new AgentPathError(`write not allowed: ${safe} (only src/, test/, docs)`)
     if (typeof content !== 'string') throw new AgentPathError('missing content')
     if (!content.trim()) throw new AgentPathError(`refusing to write an empty file: ${safe} (use @rm to delete)`)
     const bytes = Buffer.byteLength(content)
-    if (bytes > WRITE_MAX) throw new AgentPathError(`content too large: ${bytes} bytes (max ${WRITE_MAX})`)
+    if (bytes > WRITE_MAX) throw new AgentPathError(`content too large: ${bytes} bytes`)
+    await backupIfNeeded(safe)
     const abs = absOf(safe)
-    await assertInside(root, abs)
+    await assertInside(root, abs, 'write')
     await backupIfNeeded(safe)
     await mkdir(dirname(abs), { recursive: true })
     await writeFile(abs, content, 'utf8')
@@ -270,12 +295,12 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
   }
 
   const edit = async (rel: string, search: string, replace: string): Promise<string> => {
-    const safe = normalizeRel(root, rel)
+    const safe = normalizeRel(root, rel, 'write')
     if (!safe) throw new AgentPathError('empty path')
     if (!canWritePath(safe)) throw new AgentPathError(`write not allowed: ${safe} (only src/, test/, docs)`)
-    if (!search) throw new AgentPathError('edit needs a SEARCH block')
+    if (!search) throw new AgentPathError('missing search text')
     const abs = absOf(safe)
-    await assertInside(root, abs)
+    await assertInside(root, abs, 'write')
     const st = await stat(abs).catch(() => null)
     if (!st || !st.isFile()) throw new AgentPathError(`not found: ${safe}`)
     const text = await readFile(abs, 'utf8')
@@ -293,11 +318,11 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
   }
 
   const remove = async (rel: string): Promise<string> => {
-    const safe = normalizeRel(root, rel)
+    const safe = normalizeRel(root, rel, 'write')
     if (!safe) throw new AgentPathError('empty path')
     if (!canWritePath(safe)) throw new AgentPathError(`delete not allowed: ${safe} (only src/, test/, docs)`)
     const abs = absOf(safe)
-    await assertInside(root, abs)
+    await assertInside(root, abs, 'write')
     const st = await stat(abs).catch(() => null)
     if (!st) throw new AgentPathError(`not found: ${safe}`)
     if (!st.isFile()) throw new AgentPathError(`not a file: ${safe} (delete files only)`)
@@ -383,7 +408,8 @@ Rules:
 - No progress chatter, hedging, or "I'll do it later" ("sebentar", "aku cek dulu", "belum bisa menyatakan", "nanti dilanjut"). Bot shows steps; either send tool lines or @done when fully finished.
 - Plan briefly if needed, then ACT. You may emit several independent read-only tools in one reply (@read/@ls/@grep/@status/@search/@fetch) to work faster.
 - Read before you write/edit. Prefer @edit for small targeted changes; @write for new files or large rewrites. Keep edits small, match existing style (ESM .ts imports, no semicolons, no comments unless asked).
-  - Writable/deletable: src/, test/, docs only. Never touch config.json, sessions/, data/, .git, node_modules, deps. No new dependencies. Use repo-relative paths (e.g. src/commands/main/stats.ts); absolute paths inside this repo are accepted.
+  - Writable/deletable: src/, test/, docs only. Never touch config.json, sessions/, data/, .git, node_modules, package.json/lock, deps. No new dependencies. Use repo-relative paths (e.g. src/commands/main/stats.ts); absolute paths inside this repo are accepted.
+- Read/research is wider: you MAY @read/@grep node_modules (e.g. baileys types/lib) to learn real APIs. Never write there. For Baileys/WA features, check node_modules/baileys and src/lib/wa/ before guessing.
   - Terminal: @sh gives a real shell in the repo root (git, npm scripts, grep, node -e, etc.). It is blocked for install/network/destructive commands. On Windows it is PowerShell (use ";" not "&&"). Prefer @typecheck/@test/@status when they fit.
   - Finish end-to-end in the same turn: complete the requested change, run @typecheck/@test as needed, fix failures, then @done with the concrete result. Never stop after a partial edit.
   - After writing, run @typecheck and fix real errors. Run @test when behaviour changed. If FAILED, fix first - never @done while failing. Rollback is automatic on verification failure.

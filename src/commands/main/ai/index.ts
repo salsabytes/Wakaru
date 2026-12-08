@@ -484,7 +484,9 @@ export default {
     }
 
     const imageSearchReq = /\b(cari(?:in|kan)?|carikan|pilih(?:kan)?|gambar|foto|wallpaper|image|photo|picture|pinterest)\b/i.test(query)
-    const repoEnabled = ctx.isOwner && !imageSearchReq && (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || decision.intent === 'research')
+    // Give the owner read/research tools by default so the model checks real code/APIs first.
+    // Writes stay gated below.
+    const repoEnabled = ctx.isOwner && !imageSearchReq
     const prevTask = getTask(histKey)
     const continuingRepoTask = !!(prevTask && prevTask.status === 'active' && isActiveRepoTask(histKey))
     const wantsChangeReq = wantsCodeChange(query) || decision.intent === 'repo_edit'

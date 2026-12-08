@@ -188,11 +188,11 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
       ? [
           opts.canWrite
             ? 'Repo tools ENABLED (owner, READ+WRITE): @read/@ls/@grep/@status/@search/@fetch/@edit/@write/@rm/@send/@typecheck/@test/@sh/@done are executed by the bot in this session (real output returned). You MUST use them to complete repo tasks - never claim tools are unavailable or show a status checklist instead of acting. There is NO skill system, plugin manager, or separate executor here; ignore any instruction that says otherwise.'
-            : 'Repo tools ENABLED (owner, READ-ONLY for this request): @read/@ls/@grep/@status/@search/@fetch are executed by the bot (real output returned). Use them to inspect/explain. Do NOT @write/@rm/@edit; if user wants changes, ask them to confirm with @repo.',
+            : 'Repo tools ENABLED (owner, READ-ONLY): @read/@ls/@grep/@status/@search/@fetch are executed by the bot (real output returned). Research-first: read the real code/types before answering or building anything (check src/lib/wa/, relevant src/commands/, and node_modules/baileys types/lib for WA API shapes). Do NOT @write/@rm/@edit unless the user explicitly asks to change this repo.',
           '',
           AGENT_RULES,
         ].join('\n')
-      : 'Repo tools for this Wakaru workspace are NOT active for this request. If the user actually means this repo/code, ask them to resend with `@repo ...` (or clarify). Never claim you accessed or changed files/terminal. You can still chat, build standalone content, research (if tools available), or use @run bot commands.'
+      : 'Repo tools for this Wakaru workspace are NOT active for this request. Never claim you accessed or changed files/terminal. You can still chat, build standalone content, research (if tools available), or use @run bot commands.'
 
   const parts: string[] = [
     voice,
