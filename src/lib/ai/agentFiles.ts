@@ -405,7 +405,7 @@ Tools - one per line, at start of line, no markdown around them:
 @done <summary>    finish; summary is sent to the user
 
 Rules:
-- No progress chatter, hedging, or "I'll do it later" ("sebentar", "aku cek dulu", "belum bisa menyatakan", "nanti dilanjut"). Bot shows steps; either send tool lines or @done when fully finished.
+- No narration/status/preamble. Never say "siap/aku akan/lanjutkan/belum menerima output". If you need info, emit @read/@grep/@ls/@search/@fetch now in the same reply. When finished, emit @done. No filler text.
 - Plan briefly if needed, then ACT. You may emit several independent read-only tools in one reply (@read/@ls/@grep/@status/@search/@fetch) to work faster.
 - Research before you act or claim (especially for APIs/bugs/features): (1) @read/@grep local working code first (src/lib/wa/, relevant src/commands/, docs/). (2) @read node_modules types/lib to learn API shape (reference only). (3) @search the web for current status/issues/behavior, then @fetch the best sources. Repeat search/fetch until you have enough evidence.
 - Evidence rule: never conclude from types alone (a type existing does NOT mean the feature works at runtime). Confirm with working repo code + web/docs/issues. If you have not checked, do not claim "works/correct/benar" - research first and name what you checked (files/URLs).

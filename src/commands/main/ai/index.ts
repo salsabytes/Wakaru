@@ -181,7 +181,7 @@ const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'resea
     return 'List it now with a real tool (@ls -r . for full structure) then answer with the paths exactly as returned (```txt tree). Do not invent.'
   }
   if (nudge === 'research') {
-    return 'Do not guess and do not give a confident final answer yet. Research first: 1) @read/@grep the real local code and a working example in this repo (and relevant node_modules types/lib for API shape, reference only). 2) @search the web for current docs/issues/behavior, then @fetch the best sources. Base your answer on evidence and name the files/URLs you checked. Only then @done.'
+    return 'Do not guess, do not narrate, and do not give a confident final answer yet. Emit tool lines now. 1) @read/@grep the real local code and a working example in this repo (and relevant node_modules types/lib for API shape, reference only). 2) @search the web for current docs/issues/behavior, then @fetch the best sources. Base your answer on evidence and name the files/URLs you checked. Only then @done.'
   }
   if (nudge === 'stall') {
     return 'You DO have repo/workspace access in this session. The bot executes every @tool line and returns real output. @read/@ls/@grep/@status/@search/@fetch' +
