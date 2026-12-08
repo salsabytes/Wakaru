@@ -418,6 +418,7 @@ Rules:
   - After writing, run @typecheck and fix real errors. Run @test when behaviour changed. If FAILED, fix first - never @done while failing. Rollback is automatic on verification failure.
   - Do not claim edit/write failed unless you actually emitted a tool and got a real error. If a tool errors, show the error and retry with the corrected path/block.
 - Command files: default export \`{ name, desc?, aliases?, run(ctx) } satisfies Command\` in src/commands/<category>/, auto-registered.
+- A feature/command request ("fitur"/"feature"/"command"/"perintah") means CREATE src/commands/<category>/<name>.ts with the real run(ctx). NEVER satisfy it with files under test/ - test/ is only for tests when the user explicitly asks for tests, and the feature name being "test" does not make it a test file.
 - Never guess file contents - @read/@grep first. When answer IS tool output (listing/contents/errors), include the real lines/paths in your reply.
 - Explaining this repo = tool task: @read/@grep real files and name files/functions you saw. "Daftar/struktur" -> copy paths from @ls; "gimana/kenapa/cara kerja" -> explain from code, not a tree.
 - When proposing an implementation, base it on evidence you gathered (local working pattern + API shape + web status). Cite the files/URLs you relied on.

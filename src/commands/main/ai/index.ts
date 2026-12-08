@@ -254,7 +254,16 @@ const runExchange = async (
   let refusalFixed = false
   let nudges = 0
   let wrote = false
+  let wroteCommand = false
   let images: AiImage[] | undefined
+  // "fitur/command" means a handler under src/commands, never a test file.
+  const wantsCmd = /\b(?:fitur|feature|command|perintah|cmd)\b/i.test(firstUserText)
+  const wantsTests = /\b(?:unit ?tests?|test ?files?|testnya|tesnya|tulis(?:in)?\s+(?:unit\s+)?tests?|bikin(?:in)?\s+(?:unit\s+)?tests?|buat(?:in)?\s+(?:unit\s+)?tests?|with\s+tests?|beserta\s+tests?)\b/i.test(firstUserText)
+  const changePending = (): boolean => wantsChange && (!wrote || (wantsCmd && !wroteCommand))
+  const writeMsg = (): string =>
+    wantsCmd && wrote && !wroteCommand
+      ? 'You wrote only test/ or non-command files, but the user asked for a FEATURE/COMMAND, not a test. Do NOT write under test/. Create the command under src/commands/<category>/<name>.ts (e.g. src/commands/main/test.ts) with the real run(ctx), then @typecheck and @done.'
+      : writeNowMessage()
 
   let previewTimer: ReturnType<typeof setTimeout> | undefined
   let previewText = ''
@@ -324,7 +333,7 @@ const runExchange = async (
 
     if (repo) {
       const agent = parseAgentActions(reply)
-      const unfinished = wantsChange && !wrote
+      const unfinished = changePending()
       // Accept codegen-style fenced blocks (path=...) even without a @write marker.
       if (unfinished && !agent.actions.some((a) => a.tool === 'write' || a.tool === 'edit' || a.tool === 'rm')) {
         for (const b of parseFileBlocks(reply)) agent.actions.push({ tool: 'write', arg: b.path, content: b.content })
@@ -334,7 +343,7 @@ const runExchange = async (
       const wroteAction = agent.actions.some((a) => a.tool === 'write' || a.tool === 'edit' || a.tool === 'rm')
       if (unfinished && toolsRun > 0 && agent.actions.length > 0 && !wroteAction && round < lastRound) {
         msgs.push({ role: 'assistant', content: reply })
-        msgs.push({ role: 'user', content: writeNowMessage() })
+        msgs.push({ role: 'user', content: writeMsg() })
         continue
       }
       const maxNudges = unfinished ? (toolsRun === 0 ? 1 : 3) : 3
@@ -360,7 +369,7 @@ const runExchange = async (
         // the model to write until it does or it runs out of rounds.
         if (unfinished && round < lastRound) {
           msgs.push({ role: 'assistant', content: reply })
-          msgs.push({ role: 'user', content: nudgeMessage('continue', false) })
+          msgs.push({ role: 'user', content: writeMsg() })
           continue
         }
       }
@@ -391,6 +400,9 @@ const runExchange = async (
           if (!canWrite && (action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm' || action.tool === 'sh')) {
             out = `[${action.tool}] error: ${action.tool === 'sh' ? 'terminal' : 'write'} not allowed for this request (read/explain only). Ask the user to confirm changes with @repo if needed.`
             failed = true
+          } else if (wantsChange && wantsCmd && !wantsTests && (action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm') && action.arg.startsWith('test/')) {
+            out = `[${action.tool}] error: this is a FEATURE/COMMAND request, not a test. Create the command at src/commands/<category>/<name>.ts with a real run(ctx); do NOT write under test/.`
+            failed = true
           } else if (action.tool === 'send') {
             out = await sendRepoPath(ctx, tools.root, action.arg)
           } else {
@@ -401,6 +413,7 @@ const runExchange = async (
           if (action.tool === 'ls') lsSeen.set(action.arg, out)
           const bad = /^\[(?:typecheck|test|sh)\] FAILED/m.test(out) || /^\[\w+\] error:/m.test(out)
           if (bad) failed = true
+          if (!bad && (action.tool === 'write' || action.tool === 'edit') && action.arg.startsWith('src/commands/')) wroteCommand = true
           if (running) {
             toolsRun++
             wrote ||= action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm'
@@ -410,8 +423,8 @@ const runExchange = async (
             await show(await tx('aiThinking'))
           }
           if (action.tool === 'done') {
-            if (!failed && !(wantsChange && !wrote)) doneText = action.arg
-            else if (wantsChange && !wrote && nudges < maxNudges && round < lastRound) {
+            if (!failed && !changePending()) doneText = action.arg
+            else if (changePending() && nudges < maxNudges && round < lastRound) {
               nudges++
               retry = true
               msgs.push({ role: 'assistant', content: reply })
@@ -423,7 +436,7 @@ const runExchange = async (
         if (retry) continue
         if (doneText !== undefined) { await done(); return { text: finish(doneText), toolsRun, images } }
         if (round === lastRound) {
-          const mustWrite = wantsChange && !wrote
+          const mustWrite = changePending()
           // One last turn so the user gets an answer. When a change is still
           // unfinished, demand the real write instead of accepting a false "done"
           // summary of reads/lists (the model tends to call that success).
@@ -432,7 +445,7 @@ const runExchange = async (
             msgs.push({
               role: 'user',
               content: mustWrite
-                ? `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\n${writeNowMessage()}`
+                ? `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\n${writeMsg()}`
                 : `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nSummarize the result for the user in plain text. No tool markers. If something failed, say what failed clearly.`,
             })
             const res = await askLLM(msgs, [])
@@ -441,15 +454,20 @@ const runExchange = async (
               const fin = parseAgentActions(sum)
               for (const b of parseFileBlocks(sum)) fin.actions.push({ tool: 'write', arg: b.path, content: b.content })
               let changed = false
+              let commandWritten = wroteCommand
               for (const act of fin.actions.slice(0, 6)) {
                 if (act.tool !== 'write' && act.tool !== 'edit' && act.tool !== 'rm') continue
                 if (!canWrite) break
+                if (wantsCmd && !wantsTests && act.arg.startsWith('test/')) continue
                 const out = await runAgentAction(tools, act)
-                if (!/^\[\w+\] error:/m.test(out)) changed = true
+                if (!/^\[\w+\] error:/m.test(out)) {
+                  changed = true
+                  if ((act.tool === 'write' || act.tool === 'edit') && act.arg.startsWith('src/commands/')) commandWritten = true
+                }
               }
-              if (changed) { wrote = true; await done(); return { text: finish('Perubahan diterapkan. Menjalankan verifikasi...'), toolsRun, images } }
+              if (changed && (!wantsCmd || commandWritten)) { wrote = true; wroteCommand = commandWritten; await done(); return { text: finish('Perubahan diterapkan. Menjalankan verifikasi...'), toolsRun, images } }
               await done()
-              return { text: finish('Aku belum berhasil membuat file apa pun. Coba kirim ulang perintahnya ya.'), toolsRun, images }
+              return { text: finish(wantsCmd ? 'Aku belum berhasil membuat fitur/command-nya (bukan file test). Coba kirim ulang perintahnya ya.' : 'Aku belum berhasil membuat file apa pun. Coba kirim ulang perintahnya ya.'), toolsRun, images }
             }
             if (sum) { await done(); return { text: finish(sum), toolsRun, images } }
           } catch {}
@@ -458,11 +476,11 @@ const runExchange = async (
         }
         await show(await tx('aiThinking'))
         msgs.push({ role: 'assistant', content: reply })
-        const stillMustWrite = wantsChange && !wrote
+        const stillMustWrite = changePending()
         msgs.push({
           role: 'user',
           content: stillMustWrite
-            ? `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${writeNowMessage()}`
+            ? `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${writeMsg()}`
             : `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\nContinue. Use @done when finished.`,
         })
         continue
