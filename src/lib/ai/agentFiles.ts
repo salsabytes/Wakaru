@@ -419,6 +419,7 @@ Rules:
   - Do not claim edit/write failed unless you actually emitted a tool and got a real error. If a tool errors, show the error and retry with the corrected path/block.
 - Command files: default export \`{ name, desc?, aliases?, run(ctx) } satisfies Command\` in src/commands/<category>/, auto-registered.
 - A feature/command request ("fitur"/"feature"/"command"/"perintah") means CREATE src/commands/<category>/<name>.ts with the real run(ctx). NEVER satisfy it with files under test/ - test/ is only for tests when the user explicitly asks for tests, and the feature name being "test" does not make it a test file.
+- Interactive lists/buttons/carousels: Baileys no longer delivers them via sock.sendMessage. ALWAYS reuse the helpers in src/lib/wa/buttons.ts (ctx.sendList / ctx.sendButtons / sendCarousel) or an explicit relayMessage; never pass a listMessage/buttonsMessage to sock.sendMessage. If unsure, @read src/lib/wa/buttons.ts and a working command (e.g. src/commands/group/antilink.ts) before writing.
 - Never guess file contents - @read/@grep first. When answer IS tool output (listing/contents/errors), include the real lines/paths in your reply.
 - Explaining this repo = tool task: @read/@grep real files and name files/functions you saw. "Daftar/struktur" -> copy paths from @ls; "gimana/kenapa/cara kerja" -> explain from code, not a tree.
 - When proposing an implementation, base it on evidence you gathered (local working pattern + API shape + web status). Cite the files/URLs you relied on.

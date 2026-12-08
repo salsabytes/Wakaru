@@ -144,6 +144,19 @@ const DENIES_TOOL_ACCESS =
 
 const deniesToolAccess = (text: string): boolean => DENIES_TOOL_ACCESS.test(String(text || ''))
 
+// Baileys no longer delivers interactive lists/buttons via sock.sendMessage; they
+// must go through relayMessage (see src/lib/wa/buttons.ts: sendList/sendButtons/
+// sendCarousel). Flag a command that builds a list/button payload and sends it
+// directly with sendMessage.
+const INTERACTIVE_PAYLOAD =
+  /(?:listMessage|buttonsMessage|templateMessage|interactiveMessage|nativeFlowMessage|buttonParamsJson|singleSelect|templateButtons|\bbuttons\s*:|\bsections\s*:|\blist\s*:)/i
+const INTERACTIVE_HELPER = /\b(?:sendList|sendButtons|sendCarousel|relayInteractive|relayMessage)\b/
+const wrongInteractiveSend = (code: string): boolean =>
+  /\.sendMessage\s*\(/.test(code) && INTERACTIVE_PAYLOAD.test(code) && !INTERACTIVE_HELPER.test(code)
+
+const INTERACTIVE_FIX =
+  'lists/buttons must use the existing helpers ctx.sendList/ctx.sendButtons (or sendList/sendButtons from src/lib/wa/buttons.ts), which relay via relayMessage. Baileys no longer delivers interactive/list messages through sock.sendMessage. Rewrite this file to reuse the helper (read src/lib/wa/buttons.ts first if unsure).'
+
 const CONFIDENT_CLAIM =
   /\b(benar|sudah benar|pasti|harusnya (?:bisa|jalan|work|works)|works?|should work|correct|valid|tinggal pakai|cukup pakai|aman|lolos|udah (?:aman|bener|beres)|solusi(?:nya)?|caranya|gunakan ini|pakai ini|just use|fixed)\b/i
 const RESEARCH_TOOL = /@(search|fetch)\b/i
@@ -411,7 +424,15 @@ const runExchange = async (
           stopPreview()
           results.push(out)
           if (action.tool === 'ls') lsSeen.set(action.arg, out)
-          const bad = /^\[(?:typecheck|test|sh)\] FAILED/m.test(out) || /^\[\w+\] error:/m.test(out)
+          let bad = /^\[(?:typecheck|test|sh)\] FAILED/m.test(out) || /^\[\w+\] error:/m.test(out)
+          if (!bad && (action.tool === 'write' || action.tool === 'edit') && action.arg.startsWith('src/commands/')) {
+            const code = await tools.read(action.arg).catch(() => '')
+            if (wrongInteractiveSend(code)) {
+              out = `${out}\n[verify] WRONG: ${INTERACTIVE_FIX}`
+              results[results.length - 1] = out
+              bad = true
+            }
+          }
           if (bad) failed = true
           if (!bad && (action.tool === 'write' || action.tool === 'edit') && action.arg.startsWith('src/commands/')) wroteCommand = true
           if (running) {
