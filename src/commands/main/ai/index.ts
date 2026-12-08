@@ -150,9 +150,27 @@ const DENIES_TOOL_ACCESS =
 
 const deniesToolAccess = (text: string): boolean => DENIES_TOOL_ACCESS.test(String(text || ''))
 
-const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue', denial: boolean): string => {
+const INTERACTIVE_TOPIC = /\b(button|list|interactive|carousel|native.?flow|relay.?message|template.?button|sendbuttons|sendlist|sections?)\b/i
+const CONFIDENT_CLAIM = /\b(benar|sudah benar|pasti|harusnya (?:bisa|jalan|work|works)|works?|should work|correct|valid|tinggal pakai|cukup pakai)\b/i
+const RESEARCH_TOOL = /@(search|fetch)\b/i
+const READ_BUTTONS = /@read\s+`?(?:[^\n`]*?)src\/lib\/wa\/buttons\.ts`?/i
+
+const needsInteractiveResearch = (reply: string, toolsRun: number, history: ChatMsg[]): boolean => {
+  if (toolsRun > 0) return false
+  const text = String(reply || '')
+  if (!INTERACTIVE_TOPIC.test(text)) return false
+  const seen = history.slice(-8).map((m) => String(m.content || '')).join('\n')
+  const checkedLocal = READ_BUTTONS.test(seen)
+  const checkedWeb = RESEARCH_TOOL.test(seen)
+  return !checkedLocal || !checkedWeb || CONFIDENT_CLAIM.test(text)
+}
+
+const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'research', denial: boolean): string => {
   if (nudge === 'listing') {
     return 'List it now with a real tool (@ls -r . for full structure) then answer with the paths exactly as returned (```txt tree). Do not invent.'
+  }
+  if (nudge === 'research') {
+    return 'Research before claiming or coding this. 1) @read src/lib/wa/buttons.ts and a real caller (e.g. src/lib/wa/sender.ts or src/commands/main/menu.ts) to see the working local pattern. 2) @read relevant node_modules/baileys types/lib for the API shape (reference only, not proof it works). 3) @search the web for current Baileys/WhatsApp interactive button/list status/issues, then @fetch the best sources. Do not conclude from types alone; answer from evidence and name files/URLs you checked.'
   }
   if (nudge === 'stall') {
     return 'You DO have repo/workspace access in this session. The bot executes every @tool line and returns real output. @read/@ls/@grep/@status/@search/@fetch' +
@@ -302,10 +320,11 @@ const runExchange = async (
         const denial = deniesToolAccess(reply) ||
           /status fitur|belum akan mengklaim|tool.{0,20}(edit|write|typecheck|test).{0,30}(tidak|unavailable)|belum berhasil (?:dibuat|diterapkan|diubah)|tidak ada operasi (?:edit|write|tulis)|executor (?:repo|repository) (?:tidak|nggak|belum)|tidak akan mengarang/i.test(reply)
         const stalled = denial && toolsRun === 0
-        if ((nudge || (denial && unfinished) || stalled) && nudges < maxNudges && round < lastRound) {
+        const needsResearch = !nudge && !unfinished && needsInteractiveResearch(reply, toolsRun, msgs)
+        if ((nudge || (denial && unfinished) || stalled || needsResearch) && nudges < maxNudges && round < lastRound) {
           nudges++
           msgs.push({ role: 'assistant', content: reply })
-          msgs.push({ role: 'user', content: nudgeMessage(nudge || (unfinished ? 'continue' : 'stall'), denial) })
+          msgs.push({ role: 'user', content: nudgeMessage(nudge || (needsResearch ? 'research' : (unfinished ? 'continue' : 'stall')), denial) })
           continue
         }
       }

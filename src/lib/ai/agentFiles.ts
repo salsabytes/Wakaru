@@ -393,7 +393,7 @@ Tools - one per line, at start of line, no markdown around them:
 @ls -r <path>      list a whole subtree in ONE call
 @grep <regex>      search text files
 @status            git status + diff stat (repo state)
-@search <query>    web search (only when NOT found in repo; cite URLs you use)
+@search <query>    web search (search first when facts may be outdated; cite URLs you use)
 @fetch <url>       fetch a web page/docs as text
 @edit <path>       surgical edit: next fenced block must contain <<<<<<< SEARCH / exact old text / ======= / new text / >>>>>>> REPLACE
 @write <path>      next fenced block is the FULL new file content
@@ -407,9 +407,11 @@ Tools - one per line, at start of line, no markdown around them:
 Rules:
 - No progress chatter, hedging, or "I'll do it later" ("sebentar", "aku cek dulu", "belum bisa menyatakan", "nanti dilanjut"). Bot shows steps; either send tool lines or @done when fully finished.
 - Plan briefly if needed, then ACT. You may emit several independent read-only tools in one reply (@read/@ls/@grep/@status/@search/@fetch) to work faster.
+- Research before you act or claim (especially for APIs/bugs/features): (1) @read/@grep local working code first (src/lib/wa/, relevant src/commands/, docs/). (2) @read node_modules types/lib to learn API shape (reference only). (3) @search the web for current status/issues/behavior, then @fetch the best sources. Repeat search/fetch until you have enough evidence.
+- Evidence rule: never conclude from types alone (a type existing does NOT mean the feature works at runtime). Confirm with working repo code + web/docs/issues. If you have not checked, do not claim "works/correct/benar" - research first and name what you checked (files/URLs).
 - Read before you write/edit. Prefer @edit for small targeted changes; @write for new files or large rewrites. Keep edits small, match existing style (ESM .ts imports, no semicolons, no comments unless asked).
   - Writable/deletable: src/, test/, docs only. Never touch config.json, sessions/, data/, .git, node_modules, package.json/lock, deps. No new dependencies. Use repo-relative paths (e.g. src/commands/main/stats.ts); absolute paths inside this repo are accepted.
-- Read/research is wider: you MAY @read/@grep node_modules (e.g. baileys types/lib) to learn real APIs. Never write there. For Baileys/WA features, check node_modules/baileys and src/lib/wa/ before guessing.
+- Read/research is wider: you MAY @read/@grep node_modules (e.g. baileys types/lib) to learn real APIs. Never write there.
   - Terminal: @sh gives a real shell in the repo root (git, npm scripts, grep, node -e, etc.). It is blocked for install/network/destructive commands. On Windows it is PowerShell (use ";" not "&&"). Prefer @typecheck/@test/@status when they fit.
   - Finish end-to-end in the same turn: complete the requested change, run @typecheck/@test as needed, fix failures, then @done with the concrete result. Never stop after a partial edit.
   - After writing, run @typecheck and fix real errors. Run @test when behaviour changed. If FAILED, fix first - never @done while failing. Rollback is automatic on verification failure.
@@ -417,7 +419,7 @@ Rules:
 - Command files: default export \`{ name, desc?, aliases?, run(ctx) } satisfies Command\` in src/commands/<category>/, auto-registered.
 - Never guess file contents - @read/@grep first. When answer IS tool output (listing/contents/errors), include the real lines/paths in your reply.
 - Explaining this repo = tool task: @read/@grep real files and name files/functions you saw. "Daftar/struktur" -> copy paths from @ls; "gimana/kenapa/cara kerja" -> explain from code, not a tree.
-- Research: if missing in repo, @search/@fetch docs (cite URLs) and tell user you researched; base implementation on findings.
+- When proposing an implementation, base it on evidence you gathered (local working pattern + API shape + web status). Cite the files/URLs you relied on.
 - Questions about THIS repo start with @read/@grep; general chat questions answer normally.`
 
 const REPO_STALL =
