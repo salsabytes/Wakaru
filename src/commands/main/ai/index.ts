@@ -1,6 +1,7 @@
 import { askLLM, type AiFileInput, type AiImage, type AiResult, type ChatMsg } from '../../../lib/ai/llm.ts'
 import { sendCarousel } from '../../../lib/wa/buttons.ts'
 import { asksForListing, createFileTools, ensureListingShown, parseAgentActions, repoNudge, runAgentAction, wantsCodeChange, REPO_ROOT, type FileTools } from '../../../lib/ai/agentFiles.ts'
+import { parseFileBlocks } from '../../../lib/ai/aiCodegen.ts'
 import { sendRepoPath } from '../../../lib/ai/agentSend.ts'
 // (agent tool loop handles code changes; no separate codegen fallback)
 import { fileMime, fileNameOf } from '../../../lib/fileinfo.ts'
@@ -194,6 +195,11 @@ const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'resea
   return 'Nothing changed yet. @read the relevant files, then @edit/@write/@rm, run @typecheck and @test, and finish with @done. Do not claim tools are unavailable.'
 }
 
+const writeNowMessage = (): string =>
+  'STOP reading. You already have enough context from the tools above. Do NOT emit @read/@ls/@grep/@status/@search/@fetch or @run again. ' +
+  'This is a code-change task, so reply with the actual change now: a line `@write <path>` followed by one fenced block with the COMPLETE file content, ' +
+  'or `@edit <path>` with a SEARCH/REPLACE block. Then @typecheck. Do not summarize and do not @done until a file is written.'
+
 const runExchange = async (
   msgs: ChatMsg[],
   ctx: CommandContext,
@@ -319,6 +325,18 @@ const runExchange = async (
     if (repo) {
       const agent = parseAgentActions(reply)
       const unfinished = wantsChange && !wrote
+      // Accept codegen-style fenced blocks (path=...) even without a @write marker.
+      if (unfinished && !agent.actions.some((a) => a.tool === 'write' || a.tool === 'edit' || a.tool === 'rm')) {
+        for (const b of parseFileBlocks(reply)) agent.actions.push({ tool: 'write', arg: b.path, content: b.content })
+      }
+      // A change is requested and context is already gathered: stop the model from
+      // burning rounds on more reads and force it to write.
+      const wroteAction = agent.actions.some((a) => a.tool === 'write' || a.tool === 'edit' || a.tool === 'rm')
+      if (unfinished && toolsRun > 0 && agent.actions.length > 0 && !wroteAction && round < lastRound) {
+        msgs.push({ role: 'assistant', content: reply })
+        msgs.push({ role: 'user', content: writeNowMessage() })
+        continue
+      }
       const maxNudges = unfinished ? (toolsRun === 0 ? 1 : 3) : 3
       if (!agent.actions.length) {
         if (agent.errors.length && nudges < maxNudges && round < lastRound) {
@@ -353,7 +371,14 @@ const runExchange = async (
         let doneText: string | undefined
         let failed = agent.errors.length > 0
         let retry = false
-        for (const action of agent.actions.slice(0, 8)) {
+        // When a write is present, run it first so it never gets dropped by the cap.
+        const ordered = wroteAction
+          ? [
+              ...agent.actions.filter((a) => a.tool === 'write' || a.tool === 'edit' || a.tool === 'rm'),
+              ...agent.actions.filter((a) => !(a.tool === 'write' || a.tool === 'edit' || a.tool === 'rm')),
+            ]
+          : agent.actions
+        for (const action of ordered.slice(0, 8)) {
           const running = action.tool !== 'done'
           if (running) {
             liveStatus = `? ${stepLabel(action.tool, (action as any).arg || '')}`
@@ -407,14 +432,16 @@ const runExchange = async (
             msgs.push({
               role: 'user',
               content: mustWrite
-                ? `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nYou have NOT written any file, so the task is incomplete. Emit the real @write/@edit now (path + full fenced content) and @typecheck. No summary, no @done until a file is written.`
+                ? `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\n${writeNowMessage()}`
                 : `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nSummarize the result for the user in plain text. No tool markers. If something failed, say what failed clearly.`,
             })
             const res = await askLLM(msgs, [])
             const sum = String(res.text || '').trim()
             if (mustWrite) {
+              const fin = parseAgentActions(sum)
+              for (const b of parseFileBlocks(sum)) fin.actions.push({ tool: 'write', arg: b.path, content: b.content })
               let changed = false
-              for (const act of parseAgentActions(sum).actions.slice(0, 6)) {
+              for (const act of fin.actions.slice(0, 6)) {
                 if (act.tool !== 'write' && act.tool !== 'edit' && act.tool !== 'rm') continue
                 if (!canWrite) break
                 const out = await runAgentAction(tools, act)
@@ -435,7 +462,7 @@ const runExchange = async (
         msgs.push({
           role: 'user',
           content: stillMustWrite
-            ? `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${nudgeMessage('continue', false)}`
+            ? `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${writeNowMessage()}`
             : `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\nContinue. Use @done when finished.`,
         })
         continue
