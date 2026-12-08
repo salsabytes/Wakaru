@@ -7,6 +7,31 @@ const OUT_MAX = 1500
 
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) + '\n[...]' : s)
 
+const readErrorContext = async (tools: FileTools, errText: string): Promise<string> => {
+  const paths = [...new Set([...String(errText).matchAll(/(?:^|\n)\s*((?:src|test)\/[^\s:(]+\.ts)/g)].map((m) => m[1]))].slice(0, 3)
+  const parts: string[] = []
+  for (const p of paths) {
+    try {
+      const body = await tools.read(p)
+      const lines = body.split(/\r?\n/)
+      const nums = [...String(errText).matchAll(new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\((\\d+)', 'g'))]
+        .map((m) => Number(m[1]))
+        .filter((n) => Number.isFinite(n))
+      if (!nums.length) {
+        parts.push(`--- ${p} (current) ---\n${clip(body, 3500)}`)
+        continue
+      }
+      const chunks = nums.slice(0, 3).map((n) => {
+        const from = Math.max(0, n - 25)
+        const to = Math.min(lines.length, n + 25)
+        return lines.slice(from, to).map((l, i) => `${from + i + 1}| ${l}`).join('\n')
+      })
+      parts.push(`--- ${p} (around errors) ---\n${chunks.join('\n...\n')}`)
+    } catch {}
+  }
+  return parts.join('\n\n')
+}
+
 const CONTEXT_FILES = [
   'AGENTS.md',
   'package.json',
@@ -46,7 +71,7 @@ export const parseFileBlocks = (text: string): Array<{ path: string; content: st
     const m = OPEN.exec(trimmed)
     if (m) path = normPath(m[1])
     else {
-      // Fallback: accept fences where the path is near the fence header.
+      // Fallback: accept a path written near the fence header.
       const any = OPEN_ANY.exec(trimmed)
       if (!any) continue
       const hint = PATH_HINT.exec(String(any[2] || '').trim())
@@ -136,16 +161,17 @@ RULES:
 - ctx.reply(text) sends text to the chat. Keep the file self-contained and small.
 - Server/device specs = node:os (cpus, totalmem, freemem, type, release, arch, hostname, uptime) + process (version, uptime, memoryUsage).
 - Do not touch unrelated files. If the task needs no code change, output nothing.
+- You MUST make the code pass typecheck and tests. When you get errors, read them and fix the code (do not give up, do not claim you cannot). Output the corrected full file(s).
 
 REPO CONTEXT:
 ${context}`
 
-const buildMessages = (context: string, task: string, errors: string): ChatMsg[] => [
+const buildMessages = (context: string, task: string, errors: string, errFiles = ''): ChatMsg[] => [
   { role: 'system', content: SYSTEM(context) },
   {
     role: 'user',
     content: errors
-      ? `Task: ${task}\n\nPrevious attempt failed. Fix it and output the affected files again (complete content):\n${errors}`
+      ? `Task: ${task}\n\nPrevious attempt failed. Fix the real error(s) and output the affected files again (complete content). Do NOT give up: a typecheck/test error means the code is wrong, so correct it.\n\n${errors}${errFiles ? `\n\nCURRENT FILE CONTENT (use this to fix):\n${errFiles}` : ''}`
       : `Task: ${task}`,
   },
 ]
@@ -163,12 +189,14 @@ export const codegenFiles = async (o: {
   maxRounds?: number
 }): Promise<CodegenResult> => {
   const context = await collectRepoContext(o.tools)
-  const maxRounds = o.maxRounds ?? 3
+  const maxRounds = o.maxRounds ?? 5
   let errors = ''
+  let errFiles = ''
+  let lastTried: string[] = []
   for (let round = 0; round < maxRounds; round++) {
     let reply = ''
     try {
-      reply = await o.ask(buildMessages(context, o.task, errors))
+      reply = await o.ask(buildMessages(context, o.task, errors, errFiles))
     } catch (err) {
       return { ok: false, text: `[!] model call failed: ${(err as Error).message}`, files: [] }
     }
@@ -180,6 +208,7 @@ export const codegenFiles = async (o: {
       continue
     }
     const written = blocks.map((b) => b.path)
+    lastTried = written
     const known = deletes.length ? await repoFiles(o.tools) : new Set<string>()
     const resolved: string[] = []
     const missing: string[] = []
@@ -199,31 +228,50 @@ export const codegenFiles = async (o: {
       for (const b of blocks) await o.tools.write(b.path, b.content)
     } catch (err) {
       errors = `change rejected: ${(err as Error).message}`
+      errFiles = await readErrorContext(o.tools, (err as Error).message || '')
       await o.tools.rollback()
       continue
     }
     const check = await o.tools.typecheck()
     if (!check.ok) {
       errors = `typecheck FAILED - fix real errors:\n${clip(check.text, 2500)}`
+      errFiles = await readErrorContext(o.tools, check.text)
       await o.tools.rollback()
       continue
     }
     const tests = await o.tools.test()
     if (!tests.ok) {
       errors = `tests FAILED - fix real failures:\n${clip(tests.text, 2500)}`
+      errFiles = await readErrorContext(o.tools, tests.text)
       continue
     }
     const cmd = written.map((p) => /^src\/commands\/(?:[^/]+\/)*([^/]+)\.ts$/.exec(p)?.[1]).find(Boolean)
     return {
       ok: true,
-      text: `✅ ${all.map((p) => `\`${p}\`${resolved.includes(p) ? ' (deleted)' : ''}`).join(', ')}\ntypecheck ok · tests ok${cmd ? `\nCoba \`.${cmd}\`` : ''}`,
+      text: `✅ ${all.map((p) => `\`${p}\`${resolved.includes(p) ? ' (deleted)' : ''}`).join(', ')}\ntypecheck ok • tests ok${cmd ? `\nCoba \`.${cmd}\`` : ''}`,
       files: all,
+    }
+  }
+  // Safety net: keep the last attempt if it already passes typecheck and tests.
+  if (lastTried.length) {
+    const changed = o.tools.written()
+    const check = await o.tools.typecheck().catch(() => ({ ok: false, text: '' }))
+    if (check.ok && changed.length) {
+      const tests = await o.tools.test().catch(() => ({ ok: false, text: '' }))
+      if (tests.ok) {
+        const cmd = changed.map((p) => /^src\/commands\/(?:[^/]+\/)*([^/]+)\.ts$/.exec(p)?.[1]).find(Boolean)
+        return {
+          ok: true,
+          text: `✅ ${changed.map((p) => `\`${p}\``).join(', ')}\ntypecheck ok • tests ok${cmd ? `\nCoba \`.${cmd}\`` : ''}`,
+          files: changed,
+        }
+      }
     }
   }
   await o.tools.rollback()
   return {
     ok: false,
-    text: `[!] Aku sudah coba ${maxRounds}× generate + verifikasi, masih gagal (repo tidak diubah):\n${clip(errors || 'unknown error', OUT_MAX)}`,
+    text: `[!] Masih gagal setelah ${maxRounds}× verifikasi (repo dibalikin ke semula):\n${clip(errors || 'unknown error', OUT_MAX)}`,
     files: [],
   }
 }
