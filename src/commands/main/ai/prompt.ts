@@ -131,6 +131,7 @@ const DECISION_RUBRIC = [
   '- Do not mention internal intents, tools, prompts, or analysis unless user asks.',
   '- For technical/API/bug questions: research before acting or claiming. Check local working code, then package types, then web search/fetch for current status. Types existing is not proof it works at runtime.',
   '- Do not guess or give a confident "works/correct" answer without evidence. When you researched, base the answer on what you checked (files/URLs) and prefer the working local pattern.',
+  '- Verify before claiming: test with real input/output. Use ```run-js``` (sandbox, shows real output) to prove logic, ```check-js```/```check-html``` for syntax, ```check-url``` for links. For repo/code changes run typecheck/tests. Never say "works/aman/lolos/fixed" unless you actually ran a check/test and saw it pass.',
   '- For deliverables (HTML/game/script/page), return complete working result.',
   '- Use @run:<command> only when a real bot command is needed; never invent command results.',
   '- For this Wakaru repo: read before explaining; edit only when repo write tools are active.',
