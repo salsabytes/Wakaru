@@ -153,7 +153,7 @@ const runCmd = async (
 export interface FileTools {
   root: string
   list(rel?: string, recursive?: boolean): Promise<string>
-  read(rel: string): Promise<string>
+  read(rel: string, range?: { start?: number; end?: number }): Promise<string>
   exists(rel: string): Promise<boolean>
   grep(pattern: string): Promise<string>
   write(rel: string, content: string): Promise<string>
@@ -225,24 +225,37 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
     return rows.length ? rows.join('\n') : '(empty)'
   }
 
-  const read = async (rel: string): Promise<string> => {
+  const read = async (rel: string, range?: { start?: number; end?: number }): Promise<string> => {
     const safe = normalizeRel(root, rel, 'read')
     if (!safe) throw new AgentPathError('empty path')
-    const cached = readCache.get(safe)
-    if (cached !== undefined) return cached
-    const abs = absOf(safe)
-    await assertInside(root, abs, 'read')
-    const st = await stat(abs)
-    if (!st.isFile()) throw new AgentPathError(`not a file: ${safe}`)
-    if (st.size > 2_000_000) throw new AgentPathError(`file too large: ${safe} (${st.size} bytes)`)
-    const buf = await readFile(abs)
-    if (buf.subarray(0, 8000).includes(0)) throw new AgentPathError(`binary file: ${safe}`)
-    const text = buf.toString('utf8')
-    const out = text.length > READ_MAX
-      ? text.slice(0, READ_MAX) + '\n[... TRUNCATED: never write/edit this file from a partial read - grep the exact lines instead]'
-      : text
-    readCache.set(safe, out)
-    return out
+    let text = readCache.get(safe)
+    if (text === undefined) {
+      const abs = absOf(safe)
+      await assertInside(root, abs, 'read')
+      const st = await stat(abs)
+      if (!st.isFile()) throw new AgentPathError(`not a file: ${safe}`)
+      if (st.size > 2_000_000) throw new AgentPathError(`file too large: ${safe} (${st.size} bytes)`)
+      const buf = await readFile(abs)
+      if (buf.subarray(0, 8000).includes(0)) throw new AgentPathError(`binary file: ${safe}`)
+      text = buf.toString('utf8')
+      readCache.set(safe, text)
+    }
+    const lines = text.split(/\r?\n/)
+    const total = lines.length
+    // Explicit line range: return exactly those lines so a big file can be read in
+    // full without guessing. start/end are 1-indexed, inclusive, and clamped.
+    if (range) {
+      const start = Math.max(1, Math.min(Math.floor(range.start ?? 1), total))
+      const end = Math.max(start, Math.min(Math.floor(range.end ?? total), total))
+      return `[lines ${start}-${end} of ${total} in ${safe}]\n${lines.slice(start - 1, end).join('\n')}`
+    }
+    if (text.length <= READ_MAX) return text
+    // Too big for one reply: show the head and tell the model exactly how to continue
+    // (this used to dead-end in "grep the exact lines", which the model never did).
+    const shown = text.slice(0, READ_MAX)
+    const shownLines = shown.split(/\r?\n/).length
+    const next = Math.min(shownLines + 400, total)
+    return `${shown}\n[... TRUNCATED: showing lines 1-${shownLines} of ${total}. Continue with @read ${safe} ${shownLines + 1}-${next} for the rest; repeat until done.]`
   }
 
   const exists = async (rel: string): Promise<boolean> => {
@@ -408,7 +421,7 @@ LOOP - follow exactly, every turn:
 - Don't narrate. Tool lines and code only.
 
 Tools - one per line, at start of line, no markdown around them:
-@read <path>       read a text file
+@read <path>       read a text file (big file? add a line range: @read <path> 263-392)
 @ls <path>         list one directory (empty = repo root)
 @ls -r <path>      list a whole subtree in ONE call
 @grep <regex>      search text files
@@ -441,6 +454,7 @@ Rules:
 - A feature/command request ("fitur"/"feature"/"command"/"perintah") means CREATE src/commands/<category>/<name>.ts with the real run(ctx). NEVER satisfy it with files under test/ - test/ is only for tests when the user explicitly asks for tests, and the feature name being "test" does not make it a test file.
 - Interactive lists/buttons/carousels: Baileys no longer delivers them via sock.sendMessage. ALWAYS reuse the helpers in src/lib/wa/buttons.ts (ctx.sendList / ctx.sendButtons / sendCarousel) or an explicit relayMessage; never pass a listMessage/buttonsMessage to sock.sendMessage. If unsure, @read src/lib/wa/buttons.ts and a working command (e.g. src/commands/group/antilink.ts) before writing.
 - Never guess file contents - @read/@grep first. When answer IS tool output (listing/contents/errors), include the real lines/paths in your reply.
+- Big file: @read returns a TRUNCATED hint with the next line range. Continue with @read <path> <start>-<end> until you have the exact lines you need (e.g. the two objects causing a TS error). Never ask the user for the rest of a file.
 - NEVER ask the user to paste repo code, a type/interface declaration, an object literal, an error, or a file - you have the repo. @grep the type/symbol, @read the file, and run @typecheck/@test to get the real error file:line. Asking for code that @read/@grep can fetch is a refusal and is not allowed.
 - Explaining this repo = tool task: @read/@grep real files and name files/functions you saw. "Daftar/struktur" -> copy paths from @ls; "gimana/kenapa/cara kerja" -> explain from code, not a tree.
 - When proposing an implementation, base it on evidence you gathered (local working pattern + API shape + web status). Cite the files/URLs you relied on.
@@ -631,7 +645,12 @@ export const runAgentAction = async (
   onData?: (chunk: string) => void,
 ): Promise<string> => {
   try {
-    if (a.tool === 'read') return `[read ${a.arg}]\n${await tools.read(a.arg)}`
+    if (a.tool === 'read') {
+      const m = /\s+(\d+)\s*-\s*(\d+)\s*$/.exec(a.arg)
+      const path = m ? a.arg.slice(0, m.index).trim() : a.arg
+      const range = m ? { start: Number(m[1]), end: Number(m[2]) } : undefined
+      return `[read ${a.arg}]\n${await tools.read(path, range)}`
+    }
     if (a.tool === 'ls') {
       const rec = /^(?:-r|--recursive)\s*(.*)$/i.exec(a.arg)
       const path = rec ? rec[1].trim() : a.arg
@@ -682,8 +701,15 @@ const cleanArg = (tool: string, raw: string): string => {
   s = s.replace(/\s+[—–]{1,2}\s+.*$/, '').replace(/\s+--\s+.*$/, '').replace(/\s+#\s+.*$/, '').trim()
   s = s.replace(/\s+\([^)]*\)\s*$/, '').trim()
   if (/^(?:read|write|edit|rm|send)$/.test(tool)) {
-    const first = s.split(/\s+/)[0] ?? ''
-    if (first && first !== s) s = first
+    // Keep a trailing line range for `@read <path> <start>-<end>`.
+    const range = /\s+(\d+)\s*-\s*(\d+)\s*$/.exec(s)
+    if (range && tool === 'read') {
+      const path = s.slice(0, range.index).trim()
+      s = `${path} ${range[1]}-${range[2]}`
+    } else {
+      const first = s.split(/\s+/)[0] ?? ''
+      if (first && first !== s) s = first
+    }
   } else if (tool === 'ls' && s !== '-r') {
     const m = /^-r\s+(\S+)/.exec(s)
     if (m) s = `-r ${m[1]}`
