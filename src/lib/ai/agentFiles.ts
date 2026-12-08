@@ -168,6 +168,49 @@ export interface FileTools {
   dispose(): Promise<void>
 }
 
+// --- robust edit engine (SEARCH/REPLACE) -------------------------------------
+// Agents routinely emit LF while the file on disk is CRLF (Windows), or copy a
+// block with slightly different indentation. Exact indexOf then never matches,
+// @typecheck keeps returning the same error, and the model loops forever. Like
+// Aider/Cursor, match in a cascade: exact -> ignore trailing space -> ignore
+// indentation. Line endings and indentation are never a reason to fail an edit.
+
+const editKeys: Array<{ name: string; key: (line: string) => string }> = [
+  { name: 'trailing whitespace', key: (l) => l.replace(/\s+$/, '') },
+  { name: 'leading indentation and whitespace', key: (l) => l.trim() },
+]
+
+// Locate `needle` as a contiguous run of lines in `hay`. Returns the start index,
+// -1 when absent, -2 when it appears more than once (ambiguous).
+const locateBlock = (hay: string[], needle: string[], key: (line: string) => string): number => {
+  if (!needle.length) return -1
+  const n = needle.map(key)
+  const h = hay.map(key)
+  let found = -1
+  for (let i = 0; i + n.length <= h.length; i++) {
+    let ok = true
+    for (let j = 0; j < n.length; j++) {
+      if (h[i + j] !== n[j]) { ok = false; break }
+    }
+    if (!ok) continue
+    if (found !== -1) return -2
+    found = i
+  }
+  return found
+}
+
+// Show the file lines around the first meaningful token of the search so the model
+// can copy the real text instead of retrying blind.
+const nearestLines = (hay: string[], needle: string[]): string => {
+  const token = (needle.find((l) => l.trim()) ?? '').trim().split(/\s+/).find((w) => w.length >= 3) ?? ''
+  if (!token) return ''
+  const hits: string[] = []
+  for (let i = 0; i < hay.length && hits.length < 5; i++) {
+    if (hay[i].includes(token)) hits.push(`  ${i + 1}: ${hay[i].trim().slice(0, 160)}`)
+  }
+  return hits.length ? `\nNearest real lines (copy these exactly):\n${hits.join('\n')}` : ''
+}
+
 export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> => {
   const root = await realpath(repoRoot).catch(() => resolve(repoRoot))
   const backupDir = await mkdtemp(join(tmpdir(), 'wakaru-agent-'))
@@ -240,7 +283,7 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
       text = buf.toString('utf8')
       readCache.set(safe, text)
     }
-    const lines = text.split(/\r?\n/)
+    const lines = text.replace(/\r\n/g, '\n').split('\n')
     const total = lines.length
     // Explicit line range: return exactly those lines so a big file can be read in
     // full without guessing. start/end are 1-indexed, inclusive, and clamped.
@@ -249,11 +292,12 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
       const end = Math.max(start, Math.min(Math.floor(range.end ?? total), total))
       return `[lines ${start}-${end} of ${total} in ${safe}]\n${lines.slice(start - 1, end).join('\n')}`
     }
-    if (text.length <= READ_MAX) return text
+    const clean = lines.join('\n')
+    if (clean.length <= READ_MAX) return clean
     // Too big for one reply: show the head and tell the model exactly how to continue
     // (this used to dead-end in "grep the exact lines", which the model never did).
-    const shown = text.slice(0, READ_MAX)
-    const shownLines = shown.split(/\r?\n/).length
+    const shown = clean.slice(0, READ_MAX)
+    const shownLines = shown.split('\n').length
     const next = Math.min(shownLines + 400, total)
     return `${shown}\n[... TRUNCATED: showing lines 1-${shownLines} of ${total}. Continue with @read ${safe} ${shownLines + 1}-${next} for the rest; repeat until done.]`
   }
@@ -325,18 +369,48 @@ export const createFileTools = async (repoRoot = REPO_ROOT): Promise<FileTools> 
     await assertInside(root, abs, 'write')
     const st = await stat(abs).catch(() => null)
     if (!st || !st.isFile()) throw new AgentPathError(`not found: ${safe}`)
-    const text = await readFile(abs, 'utf8')
-    const idx = text.indexOf(search)
-    if (idx === -1) throw new AgentPathError('SEARCH block not found (copy exact text from @read/@grep, including whitespace)')
-    if (text.indexOf(search, idx + search.length) !== -1) throw new AgentPathError('SEARCH block not unique (include more surrounding context)')
-    const next = text.slice(0, idx) + replace + text.slice(idx + search.length)
+    const raw = await readFile(abs, 'utf8')
+    // Keep the file's own line endings, but match in LF space so CRLF/LF never
+    // causes a false "SEARCH block not found".
+    const nl = raw.includes('\r\n') ? '\r\n' : '\n'
+    const norm = raw.replace(/\r\n/g, '\n')
+    const nsearch = search.replace(/\r\n/g, '\n')
+    const nreplace = replace.replace(/\r\n/g, '\n')
+    let nextNorm: string
+    let how = 'exact'
+    const firstAt = norm.indexOf(nsearch)
+    if (firstAt !== -1) {
+      if (norm.indexOf(nsearch, firstAt + nsearch.length) !== -1) {
+        throw new AgentPathError('SEARCH block matches more than one place - include more surrounding context')
+      }
+      nextNorm = norm.slice(0, firstAt) + nreplace + norm.slice(firstAt + nsearch.length)
+    } else {
+      const hay = norm.split('\n')
+      const needle = nsearch.split('\n')
+      let at = -1
+      for (const strat of editKeys) {
+        const found = locateBlock(hay, needle, strat.key)
+        if (found === -2) throw new AgentPathError(`SEARCH block matches more than one place (${strat.name}) - include more surrounding context`)
+        if (found >= 0) { at = found; how = strat.name; break }
+      }
+      if (at < 0) {
+        throw new AgentPathError(
+          'SEARCH block not found (tried exact, ignoring line endings, trailing spaces and indentation). ' +
+          'Re-@read the exact lines and copy them verbatim, or rewrite the whole file with @write.' +
+          nearestLines(hay, needle),
+        )
+      }
+      const replLines = nreplace.length ? nreplace.split('\n') : []
+      nextNorm = [...hay.slice(0, at), ...replLines, ...hay.slice(at + needle.length)].join('\n')
+    }
+    const next = nl === '\n' ? nextNorm : nextNorm.split('\n').join(nl)
     if (!next.trim()) throw new AgentPathError(`edit would empty file: ${safe} (use @rm to delete)`)
     const bytes = Buffer.byteLength(next)
     if (bytes > WRITE_MAX) throw new AgentPathError(`result too large: ${bytes} bytes (max ${WRITE_MAX})`)
     await backupIfNeeded(safe)
     await writeFile(abs, next, 'utf8')
     readCache.delete(safe)
-    return `edited ${safe} (${bytes} bytes)`
+    return `edited ${safe} (${bytes} bytes)${how === 'exact' ? '' : ` [matched ignoring ${how}]`}`
   }
 
   const remove = async (rel: string): Promise<string> => {
@@ -428,7 +502,7 @@ Tools - one per line, at start of line, no markdown around them:
 @status            git status + diff stat (repo state)
 @search <query>    web search (search first when facts may be outdated; cite URLs you use)
 @fetch <url>       fetch a web page/docs as text
-@edit <path>       surgical edit: next fenced block must contain <<<<<<< SEARCH / exact old text / ======= / new text / >>>>>>> REPLACE
+@edit <path>       surgical edit: next fenced block must contain <<<<<<< SEARCH / exact old text / ======= / new text / >>>>>>> REPLACE. CRLF/LF and indentation differences are tolerated. If it reports "SEARCH block not found", re-@read the exact lines and copy them, or @write the whole file.
 @write <path>      next fenced block is the FULL new file content
 @rm <path>         delete one file (removing a feature/command means deleting its file - never rewrite it to export {} or an empty stub)
 @send <path>       send a file/folder (zipped) into this chat
@@ -450,6 +524,7 @@ Rules:
   - Finish end-to-end in the same turn: complete the requested change, run @typecheck/@test as needed, fix failures, then @done with the concrete result. Never stop after a partial edit.
   - After writing, run @typecheck and fix real errors. Run @test when behaviour changed. If FAILED, fix first - never @done while failing. Nothing is rolled back for you: the edited files stay on disk, so a failed check must end with a corrected file, not an abandoned edit.
   - Do not claim edit/write failed unless you actually emitted a tool and got a real error. If a tool errors, show the error and retry with the corrected path/block.
+  - If @edit keeps failing on the same SEARCH block, do not resend the same block: @read the exact lines again and copy them verbatim, or switch to @write with the full file. Never repeat an edit that already failed.
 - Command files: default export \`{ name, desc?, aliases?, run(ctx) } satisfies Command\` in src/commands/<category>/, auto-registered.
 - A feature/command request ("fitur"/"feature"/"command"/"perintah") means CREATE src/commands/<category>/<name>.ts with the real run(ctx). NEVER satisfy it with files under test/ - test/ is only for tests when the user explicitly asks for tests, and the feature name being "test" does not make it a test file.
 - Interactive lists/buttons/carousels: Baileys no longer delivers them via sock.sendMessage. ALWAYS reuse the helpers in src/lib/wa/buttons.ts (ctx.sendList / ctx.sendButtons / sendCarousel) or an explicit relayMessage; never pass a listMessage/buttonsMessage to sock.sendMessage. If unsure, @read src/lib/wa/buttons.ts and a working command (e.g. src/commands/group/antilink.ts) before writing.

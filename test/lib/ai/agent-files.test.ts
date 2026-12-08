@@ -82,6 +82,64 @@ test('rollback restores edited files and removes new ones', async () => {
   })
 })
 
+test('edit matches an LF SEARCH block against a CRLF file', async () => {
+  await withRepo(async (root) => {
+    await writeFile(join(root, 'src', 'c.ts'), 'const a = 1\r\nconst b = 2\r\n', 'utf8')
+    const tools = await createFileTools(root)
+    try {
+      const out = await tools.edit('src/c.ts', 'const b = 2', 'const b = 3')
+      assert.match(out, /edited src\/c\.ts/)
+      // The file keeps its original CRLF endings after the edit.
+      assert.equal(await readFile(join(root, 'src', 'c.ts'), 'utf8'), 'const a = 1\r\nconst b = 3\r\n')
+    } finally {
+      await tools.dispose()
+    }
+  })
+})
+
+test('edit tolerates indentation differences in the SEARCH block', async () => {
+  await withRepo(async (root) => {
+    await writeFile(join(root, 'src', 'd.ts'), 'if (x) {\n    run()\n}\n', 'utf8')
+    const tools = await createFileTools(root)
+    try {
+      const out = await tools.edit('src/d.ts', 'if (x) {\n  run()\n}', 'if (x) {\n  run()\n  stop()\n}')
+      assert.match(out, /matched ignoring/)
+      assert.match(await readFile(join(root, 'src', 'd.ts'), 'utf8'), /stop\(\)/)
+    } finally {
+      await tools.dispose()
+    }
+  })
+})
+
+test('edit reports nearest real lines when the SEARCH block is absent', async () => {
+  await withRepo(async (root) => {
+    await writeFile(join(root, 'src', 'e.ts'), 'const alpha = 1\nconst beta = 2\n', 'utf8')
+    const tools = await createFileTools(root)
+    try {
+      await assert.rejects(
+        () => tools.edit('src/e.ts', 'const beta = 999', 'x'),
+        /SEARCH block not found[\s\S]*Nearest real lines/,
+      )
+    } finally {
+      await tools.dispose()
+    }
+  })
+})
+
+test('read returns an explicit line range', async () => {
+  await withRepo(async (root) => {
+    await writeFile(join(root, 'src', 'f.ts'), 'l1\nl2\nl3\nl4', 'utf8')
+    const tools = await createFileTools(root)
+    try {
+      const out = await tools.read('src/f.ts', { start: 2, end: 3 })
+      assert.match(out, /lines 2-3 of 4/)
+      assert.match(out, /\nl2\nl3$/)
+    } finally {
+      await tools.dispose()
+    }
+  })
+})
+
 test('grep finds matches and skips blocked paths', async () => {
   await withRepo(async (root) => {
     await mkdir(join(root, 'sessions'), { recursive: true })
