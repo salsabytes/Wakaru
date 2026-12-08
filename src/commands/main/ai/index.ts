@@ -601,7 +601,8 @@ export default {
             updateTask(histKey, { status: 'done', touched: changed, notes: ['verified ok'] })
             if (changed.some((p) => p.startsWith('src/commands/'))) {
               const { reloadCommands } = await import('../../index.ts')
-              await reloadCommands().catch((err) => logger.warn('command reload failed:', err))
+              const reloaded = await reloadCommands().then(() => true).catch((err) => { logger.warn('command reload failed:', err); return false })
+              if (reloaded && finalText) finalText += '\n[ok] command reloaded (live in this process).'
             }
           } else {
             updateTask(histKey, { status: 'blocked', notes: [verified.slice(0, 200)] })
