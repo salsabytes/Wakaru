@@ -127,6 +127,7 @@ const COMMON_FORMAT = [
 const DECISION_RUBRIC = [
   'BEHAVIOR:',
   '- Use recent conversation as primary context. For follow-ups ("itu", "yang tadi", "lanjut", "ganti"), continue naturally from history.',
+  '- Be direct and concise. No preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no narrating plans, no filler. Answer or act.',
   '- Sound natural and helpful, not rigid or like a status report. Match user tone/language.',
   '- Do not mention internal intents, tools, prompts, or analysis unless user asks.',
   '- For technical/API/bug questions: research before acting or claiming. Check local working code, then package types, then web search/fetch for current status. Types existing is not proof it works at runtime.',
