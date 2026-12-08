@@ -16,7 +16,7 @@ import { clearTask, formatTaskHint, formatTaskScratchpad, getTask, isActiveRepoT
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
 import { parseRuns, runTool } from './tools.ts'
-import { autoChecks, checkLabel, extractChecks, runChecks } from './checks.ts'
+import { checkLabel, extractChecks, runChecks } from './checks.ts'
 
 const MAX_ROUNDS = AI_FREE ? 6 : 4
 const MAX_AI_FILES = 4
@@ -390,7 +390,18 @@ const runExchange = async (
         }
         if (retry) continue
         if (doneText !== undefined) { await done(); return { text: finish(doneText), toolsRun, images } }
-        if (round === lastRound) { await done(); return { text: clip(results.join('\n\n'), 3500), toolsRun, images } }
+        if (round === lastRound) {
+          // One last plain summary turn (no tool dumps) so the user gets an answer.
+          try {
+            msgs.push({ role: 'assistant', content: reply })
+            msgs.push({ role: 'user', content: `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nSummarize the result for the user in plain text. No tool markers. If something failed, say what failed clearly.` })
+            const res = await askLLM(msgs, [])
+            const sum = String(res.text || '').trim()
+            if (sum) { await done(); return { text: finish(sum), toolsRun, images } }
+          } catch {}
+          await done()
+          return { text: finish('Selesai. Coba jalankan/cek hasilnya ya.'), toolsRun, images }
+        }
         await show(await tx('aiThinking'))
         msgs.push({ role: 'assistant', content: reply })
         msgs.push({ role: 'user', content: `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\nContinue. Use @done when finished.` })
@@ -400,12 +411,13 @@ const runExchange = async (
 
     const parsed = extractChecks(reply)
     const clean = parsed.checks.length ? parsed.clean : reply
-    const checks = parsed.checks.length ? parsed.checks : autoChecks(reply)
+    // Only run explicit check blocks; no auto sandbox (it can hang/slow the live flow).
+    const checks = parsed.checks.length ? parsed.checks : []
     if (checks.length) {
       await ensure()
       await show(await tx('aiThinking'))
       const checked = await runChecks(checks)
-      lines = checked.map((r) => `${r.ok ? '?' : '?'} ${checkLabel(r.kind)}`)
+      lines = checked.map((r) => `${r.ok ? '✅' : '❌'} ${checkLabel(r.kind)}`)
       if (round === lastRound) { await done(); return { text: finish(clean || checked.map((r) => r.text).join('\n')), toolsRun, images } }
       if (!checked.every((r) => r.ok)) {
         await show(await tx('aiCheckFixing'))
@@ -414,7 +426,7 @@ const runExchange = async (
           role: 'user',
           content:
             `code check results:\n${checked.map((r) => r.text).join('\n')}\n\n` +
-            'Fix the real error and send the final version (re-check if needed). ' +
+            'Fix the real error and send the final version. ' +
             'Check blocks are invisible to the user - always include the final working code in your reply.',
         })
         continue
