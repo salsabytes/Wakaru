@@ -150,22 +150,37 @@ const DENIES_TOOL_ACCESS =
 
 const deniesToolAccess = (text: string): boolean => DENIES_TOOL_ACCESS.test(String(text || ''))
 
-const INTERACTIVE_TOPIC = /\b(button|list|interactive|carousel|native.?flow|relay.?message|template.?button|sendbuttons|sendlist|sections?)\b/i
-const CONFIDENT_CLAIM = /\b(benar|sudah benar|pasti|harusnya (?:bisa|jalan|work|works)|works?|should work|correct|valid|tinggal pakai|cukup pakai|aman|lolos|udah (?:aman|bener|beres))\b/i
+const CONFIDENT_CLAIM =
+  /\b(benar|sudah benar|pasti|harusnya (?:bisa|jalan|work|works)|works?|should work|correct|valid|tinggal pakai|cukup pakai|aman|lolos|udah (?:aman|bener|beres)|solusi(?:nya)?|caranya|gunakan ini|pakai ini|just use|fixed)\b/i
 const RESEARCH_TOOL = /@(search|fetch)\b/i
-const READ_BUTTONS = /@read\s+`?(?:[^\n`]*?)src\/lib\/wa\/buttons\.ts`?/i
+const LOCAL_TOOL = /@(read|grep|ls|status)\b/i
+const CODE_OR_IMPL = /```|@run:|function\s+\w|export\s+default|const\s+\w+\s*=|import\s+|class\s+\w/
+const TECHNICAL =
+  /\b(api|bug|fix|error|issue|broken|gagal|tidak muncul|ga muncul|nggak muncul|tidak jalan|ga jalan|kenapa|gimana|bagaimana|cara|how|why|baileys|whatsapp|wa\b|library|lib|package|version|versi|docs?|dokumentasi|type|typing|runtime|socket|message|command|fitur|feature|implement|kode|code|fungsi|handler|config|setting|button|list|interactive|carousel|relay|native.?flow|send|kirim|sticker|media|group|session|auth|pair|connect)\b/i
+const EXTERNAL_TECH =
+  /\b(api|bug|error|issue|broken|gagal|not working|tidak muncul|tidak jalan|library|lib|package|npm|node_modules|version|versi|docs?|dokumentasi|baileys|whatsapp|wa\b|node|typescript|javascript|runtime|behavior|behaviour|support(?:ed)?|deprecated|breaking|release|changelog|github|issue|stack ?overflow)\b/i
 
-const needsInteractiveResearch = (reply: string, history: ChatMsg[]): boolean => {
-  const text = String(reply || '')
-  if (!INTERACTIVE_TOPIC.test(text)) return false
-  const seen = history.slice(-10).map((m) => String(m.content || '')).join('\n')
-  const checkedLocal = READ_BUTTONS.test(seen)
+const needsResearch = (reply: string, history: ChatMsg[], userText: string): boolean => {
+  const text = String(reply || '').trim()
+  if (!text) return false
+  // Allow a short clarifying question instead of forcing tool spam.
+  if (text.length < 140 && /\?\s*$/.test(text) && !CODE_OR_IMPL.test(text) && !CONFIDENT_CLAIM.test(text)) return false
+
+  const seen = history.slice(-12).map((m) => String(m.content || '')).join('\n')
   const checkedWeb = RESEARCH_TOOL.test(seen)
-  // WA interactive is fragile: require local working-pattern check + web research.
-  if (!checkedWeb) return true
-  if (!checkedLocal) return true
-  // Block confident claims unless backed by both.
-  return CONFIDENT_CLAIM.test(text) && !(checkedLocal && checkedWeb)
+  const checkedLocal = LOCAL_TOOL.test(seen)
+  const topic = `${userText}\n${text}`
+  const technical = TECHNICAL.test(topic)
+  const makingClaim = CONFIDENT_CLAIM.test(text) || CODE_OR_IMPL.test(text)
+  const needsWeb = EXTERNAL_TECH.test(topic) || makingClaim
+
+  if (technical || makingClaim) {
+    if (!checkedLocal) return true
+    if (needsWeb && !checkedWeb) return true
+  } else if (text.length > 180 && !checkedLocal && !checkedWeb) {
+    return true
+  }
+  return false
 }
 
 const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'research', denial: boolean): string => {
@@ -173,7 +188,7 @@ const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'resea
     return 'List it now with a real tool (@ls -r . for full structure) then answer with the paths exactly as returned (```txt tree). Do not invent.'
   }
   if (nudge === 'research') {
-    return 'Stop. Do not claim it works and do not finish yet. WA interactive buttons/lists are fragile and types are not proof. Do this research now: 1) @read src/lib/wa/buttons.ts and a real caller (e.g. src/lib/wa/sender.ts or src/commands/main/menu.ts) to copy the working local pattern. 2) @read relevant node_modules/baileys types/lib for API shape only. 3) @search the web for current Baileys/WhatsApp interactive button/list/nativeFlow relay issues/status, then @fetch the best sources. After that, answer from evidence and name the files/URLs you checked; only then @done.'
+    return 'Do not guess and do not give a confident final answer yet. Research first: 1) @read/@grep the real local code and a working example in this repo (and relevant node_modules types/lib for API shape, reference only). 2) @search the web for current docs/issues/behavior, then @fetch the best sources. Base your answer on evidence and name the files/URLs you checked. Only then @done.'
   }
   if (nudge === 'stall') {
     return 'You DO have repo/workspace access in this session. The bot executes every @tool line and returns real output. @read/@ls/@grep/@status/@search/@fetch' +
@@ -323,11 +338,11 @@ const runExchange = async (
         const denial = deniesToolAccess(reply) ||
           /status fitur|belum akan mengklaim|tool.{0,20}(edit|write|typecheck|test).{0,30}(tidak|unavailable)|belum berhasil (?:dibuat|diterapkan|diubah)|tidak ada operasi (?:edit|write|tulis)|executor (?:repo|repository) (?:tidak|nggak|belum)|tidak akan mengarang/i.test(reply)
         const stalled = denial && toolsRun === 0
-        const needsResearch = !nudge && needsInteractiveResearch(reply, msgs)
-        if ((nudge || (denial && unfinished) || stalled || needsResearch) && nudges < maxNudges && round < lastRound) {
+        const missingResearch = !nudge && needsResearch(reply, msgs, firstUserText)
+        if ((nudge || (denial && unfinished) || stalled || missingResearch) && nudges < maxNudges && round < lastRound) {
           nudges++
           msgs.push({ role: 'assistant', content: reply })
-          msgs.push({ role: 'user', content: nudgeMessage(nudge || (needsResearch ? 'research' : (unfinished ? 'continue' : 'stall')), denial) })
+          msgs.push({ role: 'user', content: nudgeMessage(nudge || (missingResearch ? 'research' : (unfinished ? 'continue' : 'stall')), denial) })
           continue
         }
       }
