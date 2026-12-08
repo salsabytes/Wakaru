@@ -145,13 +145,29 @@ const DENIES_TOOL_ACCESS =
 const deniesToolAccess = (text: string): boolean => DENIES_TOOL_ACCESS.test(String(text || ''))
 
 // The model sometimes answers by asking the USER to paste repo code ("kirim teks
-// asli CommandContext", "tanpa itu aku tidak bisa patch", "aku tidak akan mengarang").
-// The files are in the repo and @read/@grep/@typecheck can fetch them, so treat this
-// as a refusal to use tools and force a self-read nudge instead of returning it.
+// asli CommandContext", "kirim hasil pembacaan src/...", "tanpa itu aku tidak bisa
+// patch", "aku tidak akan mengarang"). The files are in the repo, so treat this as a
+// refusal to use tools: read the files itself and feed them back, never return it.
 const ASKS_USER_FOR_CODE =
-  /(?:kirim|kirimin|tempel|paste|kasih|kasi|beri|tunjuk(?:in|kan)?|tampil(?:in|kan)?|share|send|provide|butuh|perlu|membutuhkan|need|minta)\b[^\n]{0,80}\b(?:teks asli|kode asli|isi (?:file|kode)|deklarasi|declaration|signature|source code|snippet|potongan kode|baris \d+|line \d+|object(?:nya)?|definisi|implementasi(?:nya)?)\b|tanpa (?:itu|teks|kode|konteks|informasi)[^\n]{0,50}(?:tidak|nggak|gak|ga|enggak) (?:bisa|mampu)|(?:tidak|nggak|gak|ga) akan (?:mengarang|menebak|berasumsi)|\baku (?:butuh|perlu) (?:lihat|baca|teks|kode|deklarasi)\b/i
+  /(?:kirim|kirimin|kirimkan|tempel|paste|kasih|kasi|beri|share|send|provide|tunjuk(?:in|kan)?|tampil(?:in|kan)?|sertakan|attach|upload|unggah|minta)\b[^\n]{0,80}\b(?:hasil pembacaan|teks asli|kode asli|isi (?:file|kode|berkas)|deklarasi|declaration|signature|source code|snippet|potongan kode|baris \d+|line \d+|object(?:nya)?|definisi|implementasi(?:nya)?|file|berkas)\b|tanpa (?:itu|teks|kode|konteks|informasi)[^\n]{0,50}(?:tidak|nggak|gak|ga|enggak) (?:bisa|mampu)|(?:tidak|nggak|gak|ga) akan (?:mengarang|menebak|berasumsi)|\baku (?:butuh|perlu) (?:lihat|baca|teks|kode|deklarasi)\b/i
 
-const asksUserForCode = (text: string): boolean => ASKS_USER_FOR_CODE.test(String(text || ''))
+// A concrete repo path right after a "send/show me" verb is also a request for repo
+// content the bot can read itself (e.g. "Kirim hasil pembacaan src/.../types.d.ts").
+const ASKS_TO_SEND_PATH =
+  /\b(?:kirim|kirimin|kirimkan|tempel|paste|kasih|beri|share|send|provide|sertakan|attach|upload|unggah|tampilkan|tunjukkan)\b[^\n]{0,50}\b(?:src|test|docs)\/[A-Za-z0-9_./@-]*?[A-Za-z0-9_-]\.(?:ts|tsx|js|mjs|cjs|json|md|rs|toml|css|html|ya?ml)\b/i
+
+const asksUserForCode = (text: string): boolean => {
+  const t = String(text || '')
+  return ASKS_USER_FOR_CODE.test(t) || ASKS_TO_SEND_PATH.test(t)
+}
+
+// Pull repo paths the model asked the user to send, so the harness can read them.
+const repoPathsIn = (text: string): string[] => {
+  const out = new Set<string>()
+  const re = /\b(?:src|test|docs)\/[A-Za-z0-9_./@-]*?[A-Za-z0-9_-]\.(?:ts|tsx|js|mjs|cjs|json|md|rs|toml|css|html|ya?ml)\b/gi
+  for (const m of String(text || '').matchAll(re)) out.add(m[0])
+  return [...out].slice(0, 5)
+}
 
 // Baileys no longer delivers interactive lists/buttons via sock.sendMessage; they
 // must go through relayMessage (see src/lib/wa/buttons.ts: sendList/sendButtons/
@@ -421,6 +437,22 @@ const runExchange = async (
         // Asking the user to paste repo code is a tool refusal too: force a self-read.
         const selfRead = !nudge && asksUserForCode(reply)
         const missingResearch = !nudge && !selfRead && needsResearch(reply, msgs, firstUserText)
+        // The strongest fix: if it asked for specific repo files, read them itself and
+        // feed the real contents back. Never bounce "send me file X" to the user.
+        const askedFiles = selfRead ? repoPathsIn(reply) : []
+        if (askedFiles.length && round < lastRound) {
+          const tools = await ensureTools(repo)
+          await ensure()
+          const got: string[] = []
+          for (const p of askedFiles) got.push(await runAgentAction(tools, { tool: 'read', arg: p }))
+          nudges++
+          msgs.push({ role: 'assistant', content: reply })
+          msgs.push({
+            role: 'user',
+            content: `The bot already read these for you (real repo contents - do not ask the user again):\n\n${clip(got.join('\n\n'), 20_000)}\n\nContinue the task now with @edit/@write and @typecheck. Never ask the user to send repo files; @read/@grep fetch them.`,
+          })
+          continue
+        }
         if ((nudge || (denial && unfinished) || stalled || selfRead || missingResearch) && nudges < maxNudges && round < lastRound) {
           nudges++
           msgs.push({ role: 'assistant', content: reply })
