@@ -20,11 +20,15 @@ test('public and all serve everyone', () => {
   assert.equal(modeAllows('all', { fromMe: false, owner: false }), true)
 })
 
-// self = "commands only". Plain chat from the bot's own account must not wake
-// the AI fallback, which is what still fired after the DM gate was added.
-test('self mode turns implicit AI replies off, every other mode keeps them', () => {
-  assert.equal(modeAllowsImplicit('self'), false)
-  assert.equal(modeAllowsImplicit('public'), true)
-  assert.equal(modeAllowsImplicit('all'), true)
-  assert.equal(modeAllowsImplicit('private'), true)
+// self = "commands only". A message the bot itself sent must never wake the AI
+// fallback in any mode (that is the self-answer loop); private covers only who
+// may talk, not what gets answered.
+test('implicit AI replies: off for self mode and for the bot’s own messages', () => {
+  assert.equal(modeAllowsImplicit('self', false), false)
+  assert.equal(modeAllowsImplicit('self', true), false)
+  assert.equal(modeAllowsImplicit('all', true), false)
+  assert.equal(modeAllowsImplicit('all', false), true)
+  assert.equal(modeAllowsImplicit('public', true), false)
+  assert.equal(modeAllowsImplicit('public', false), true)
+  assert.equal(modeAllowsImplicit('private', false), true)
 })

@@ -170,10 +170,10 @@ const BARE_WINDOW_MS = 60_000
 const bareSeen = new Map<string, number>()
 
 const aiFallback = async (m: SerializedMessage, sender: string, text: string): Promise<Parsed> => {
-  // self mode means "commands only": no implicit AI answers to plain chat,
-  // reply-to-bot, or document captions. An explicit `.ai …` still works,
-  // because that never reaches this fallback.
-  if (!modeAllowsImplicit(botMode())) return { cmd: undefined, queryText: text.trim(), args: [] }
+  // Implicit AI replies never fire on the bot's own messages (self-chat, or its
+  // own group replies) — that is what made it answer itself in a loop. self
+  // mode is silent altogether; an explicit `.ai …` still works in every mode.
+  if (!modeAllowsImplicit(botMode(), m.fromMe)) return { cmd: undefined, queryText: text.trim(), args: [] }
   const isReplyToBot =
     !!m.quoted?.sender &&
     !!waka.user?.id &&
