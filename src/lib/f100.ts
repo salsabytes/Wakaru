@@ -15,19 +15,21 @@ type Game = {
   judge: Map<string, number>
   hints: number[]
   hintTarget?: number
-  // kapan terakhir kita bilang "juri belum jawab" — biar gak spam pas AI ngadat
+  // Last time we sent the "judge busy" notice.
+  // Stops us spamming it while the judge AI is down.
   busyAt: number
 }
 const games = new Map<string, Game>()
 const TTL = 3 * 60_000
 const GAMES_MAX = 500
 const AI_TIMEOUT = 6000
-// juri butuh lebih napas daripada gerbang soal: kalau dia keliru, pemain yang kena
+// Judge gets more headroom than the question gate:
+// a wrong verdict lands on the player, not on us.
 const JUDGE_TIMEOUT = 10_000
 const JUDGE_CACHE_MAX = 200
-// gak ada verdict: kasih jeda sebelum orang yang sama diomelin "sabar" lagi
+// No verdict yet: wait this long before re-sending
+// the "please wait" notice to the same person.
 const BUSY_NOTICE_MS = 8000
-
 
 const pruneGames = (): void => {
   const now = Date.now()
@@ -97,12 +99,13 @@ const curateAnswers = async (q: Q): Promise<Q> => {
 const MIN_ANSWERS = 4
 const MAX_ANSWERS = 10
 const QUALITY_ATTEMPTS = 3
-const FETCH_BUDGET = 15_000 // total waktu maksimal ambil kandidat bersih (ms)
-const API_TIMEOUT = 10_000 // default wakafy 60s: satu call hang bisa makan seluruh budget
+const FETCH_BUDGET = 15_000 // Total budget for fetching one clean candidate (ms).
+const API_TIMEOUT = 10_000 // Wakafy defaults to 60s: one hung call eats the whole budget.
 const POOL_MAX = 20
 
-// soal yang pernah lolos gerbang 4-10 — cadangan terakhir kalau API ngadat,
-// biar bot gak pernah diam total gara-gara sumber soal mati
+// Questions that passed the 4-10 gate.
+// Last resort when the API is down: the bot never goes
+// fully silent just because the question source died.
 const pool: Q[] = []
 const keepPool = (q: Q): void => {
   const k = norm(q.soal)
@@ -112,19 +115,21 @@ const keepPool = (q: Q): void => {
 }
 const fromPool = (): Q | undefined => (pool.length ? pool[Math.floor(Math.random() * pool.length)] : undefined)
 
-// gerbang non-LLM (bentuk respon + jumlah jawaban 4-10 + panjang soal).
-// Berbasis budget waktu, bukan jumlah attempt: API cepat = dapat banyak kandidat,
-// API lemot = berhenti tanpa bikin pemain nunggu kelamaan
+// Non-LLM gate: response shape + 4-10 answers + question length.
+// Time-budgeted, not attempt-counted:
+// fast API = many candidates, slow API = stop instead of keeping players waiting.
 const fetchClean = async (deadline: number): Promise<Q | undefined> => {
   let errors = 0
   while (Date.now() < deadline) {
     const left = deadline - Date.now()
     let res: ApiQ
     try {
-      // timeout dipotong sisa budget biar satu call lemot gak lewat deadline
+      // Cap the timeout at the remaining budget, so one slow call
+      // can't overrun the deadline.
       res = await wakafy.json<ApiQ>('/v1/ext/salsabytes/family100', {}, { timeout: Math.min(API_TIMEOUT, left) })
     } catch {
-      // API keliatan mati dan pool ada isinya: jangan tunggu budget habis
+      // API looks dead and the pool has questions:
+      // don't burn the whole budget waiting.
       if (++errors >= 2 && pool.length) return
       continue
     }
@@ -132,7 +137,7 @@ const fetchClean = async (deadline: number): Promise<Q | undefined> => {
     const soal = String(res.soal ?? '').trim()
     const jawaban = (res.jawaban ?? []).map((a) => String(a).trim()).filter(Boolean)
     if (!res.ok || !soal || !jawaban.length) continue
-    // syarat keras: papan cuma boleh 4-10 baris
+    // Hard rule: the board only fits 4-10 rows.
     if (jawaban.length < MIN_ANSWERS || jawaban.length > MAX_ANSWERS) continue
     if (soal.replace(/\s+/g, ' ').trim().length < 8) continue
     const q: Q = { soal, jawaban }
@@ -142,9 +147,10 @@ const fetchClean = async (deadline: number): Promise<Q | undefined> => {
   return
 }
 
-// gerbang LLM terpisah: verdict "jelek" cuma berarti ambil kandidat baru, jadi
-// budget ambil kandidat tidak termakan. Habis = pakai kandidat terakhir, dan
-// kalau API benar-benar mati, pakai soal dari pool (fail-open sejauh mungkin)
+// Separate LLM gate: a "bad" verdict only means fetch a new candidate,
+// so it doesn't eat the fetch budget.
+// Out of attempts = keep the last candidate.
+// API fully down = fall back to the pool. Fail open whenever possible.
 const fetchQuestion = async (): Promise<Q | undefined> => {
   const deadline = Date.now() + FETCH_BUDGET
   let q = await fetchClean(deadline)
@@ -212,29 +218,31 @@ const exactMatch = (g: Game, text: string): number => {
   return -1
 }
 
-// true kalau beda cuma satu edit (sisip/hapus/ganti), tanpa alokasi matrix
+// True when the strings differ by one edit (insert/delete/substitute).
+// No matrix allocation.
 const oneEditApart = (a: string, b: string): boolean => {
   if (a === b) return true
   const [s, l] = a.length <= b.length ? [a, b] : [b, a]
   if (l.length - s.length > 1) return false
   let i = 0
   while (i < s.length && s[i] === l[i]) i++
-  // panjang sama = satu huruf ketuker, beda satu = satu huruf nyelip
+  // Same length = one letter swapped. Off by one = one letter inserted/deleted.
   return s.length === l.length ? s.slice(i + 1) === l.slice(i + 1) : s.slice(i) === l.slice(i + 1)
 }
 
 const FUZZY_MIN = 5
 
-// Lapis 1: prefilter lokal yang HANYA punya hak menerima.
-// Ini pernah bikin jawaban bener nyangkut karena lokal dikasih hak menolak.
-// Sekarang tiap hasil "gak yakin" wajib balik undefined → diteruskan ke juri AI,
-// dan yang boleh bilang "salah" cuma AI.
+// Layer 1: local prefilter. It may only ACCEPT, never reject.
+// (It used to reject correct answers, so it lost that right.)
+// "Not sure" must return undefined, which falls through to the AI judge.
+// Only the AI may say "wrong".
 const localMatch = (g: Game, text: string): number | undefined => {
   const t = norm(text)
   if (!t) return undefined
   const tw = t.split(' ').filter(Boolean)
   if (!tw.length) return undefined
-  // dua pass: baris yang belum kebuka didahulukan biar gak jadi ♻️ padahal ada yang baru
+  // Two passes: check unopened rows first, so a new answer
+  // never reads as ♻️ already-open.
   for (const skipOpen of [true, false]) {
     for (let i = 0; i < g.q.jawaban.length; i++) {
       if (skipOpen && g.open[i]) continue
@@ -242,9 +250,9 @@ const localMatch = (g: Game, text: string): number | undefined => {
       if (!a) continue
       const aw = a.split(' ').filter(Boolean)
       if (aw.length !== 1) continue
-      // jawaban satu kata muncul utuh di kalimat tebakan: "bakso" ⊂ "makan bakso"
+      // One-word answer appears whole inside the guess: "bakso" in "makan bakso".
       if (aw[0].length >= 3 && tw.includes(aw[0])) return i
-      // typo satu huruf pada kata tunggal yang cukup panjang: "nyamok" → "nyamuk"
+      // One-letter typo in a long-enough single word: "nyamok" → "nyamuk".
       if (tw.length === 1 && aw[0].length >= FUZZY_MIN && oneEditApart(aw[0], t)) return i
     }
   }
@@ -266,7 +274,8 @@ const aiMatchIdx = async (g: Game, text: string): Promise<number | undefined> =>
     `Tebakan pemain: ${text}`,
     'Balas JSON saja: {"index":0} jika tidak cocok, atau {"index":N} jika maksudnya sama dengan jawaban N.',
   ].join('\n')
-  // abort beneran: request yang kalah timeout dulu tetep hidup 120s dan numpuk
+  // Really abort: a request that loses the timeout race would otherwise
+  // stay alive for 120s and pile up.
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), JUDGE_TIMEOUT)
   try {
@@ -275,7 +284,7 @@ const aiMatchIdx = async (g: Game, text: string): Promise<number | undefined> =>
     const m = String(text).match(/\{[\s\S]*\}/)
     const obj = JSON.parse(m?.[0] ?? String(text)) as { index?: unknown }
     const idx = Number(obj.index)
-    // jawaban ngaco/gak kebaca = belum ada verdict, bukan "salah"
+    // Garbled/unreadable reply = no verdict yet, not "wrong".
     if (!Number.isInteger(idx)) return undefined
     if (idx <= 0) return -1
     const real = idx - 1
@@ -289,13 +298,15 @@ const aiMatchIdx = async (g: Game, text: string): Promise<number | undefined> =>
 
 const reactAnswer = async (g: Game, ctx: Pick<CommandContext, 'sock' | 'chat'> & { msgKey?: WAMessageKey }, emoji: string) => {
   const key = ctx.msgKey
-  // swap is sync (sebelum await) biar jawaban yang masuk bersamaan gak saling nimpa
+  // The swap is synchronous (before any await), so concurrent
+  // answers don't clobber each other.
   const seq = ++g.reactSeq
   const prev = g.reactKeys
   g.reactKeys = key ? [key] : []
   await Promise.all(prev.map((k) => ctx.sock.sendMessage(ctx.chat, { react: { text: '', key: k } }).catch(() => {})))
   if (key) await ctx.sock.sendMessage(ctx.chat, { react: { text: emoji, key } }).catch(() => {})
-  // udah ada jawaban lebih baru: unreact-nya bisa kelewat sebelum react ini kekirim, jadi bersihin lagi
+  // A newer answer landed meanwhile: the earlier unreact may have
+  // beaten this react to the socket. Clean up again.
   if (key && seq !== g.reactSeq) await ctx.sock.sendMessage(ctx.chat, { react: { text: '', key } }).catch(() => {})
 }
 
@@ -313,7 +324,7 @@ export const handleF100Answer = async (
   const verdict = (i: number): Match => ({ kind: g.open[i] ? 'already' : 'hit', index: i })
   const remember = (i: number): Match => {
     const m = verdict(i)
-    // cap cache per ronde: grup rame bisa numbuh tanpa batas
+    // Cap the per-round cache: busy groups grow it without bound.
     if (g.judge.size >= JUDGE_CACHE_MAX) g.judge.delete(g.judge.keys().next().value!)
     g.judge.set(guess, i)
     return m
@@ -332,11 +343,12 @@ export const handleF100Answer = async (
       else {
         const ai = await aiMatchIdx(g, text)
         if (ai === undefined) {
-          // gak ada verdict: JANGAN react ❌ dan JANGAN cache. Dulu di sini miss
-          // permanen dicap sekali timeout, jadi jawaban bener gak pernah dicek lagi.
+          // No verdict: do NOT react ❌, do NOT cache.
+          // (One timeout used to permanently miss-cache this guess,
+          // so a correct answer was never re-checked.)
           g.at = Date.now()
-          // reaksi selalu dikasih (per pesan, murah); teksnya di-gate biar grup
-          // ramai gak kebanjiran "sabar" tiap kali juri ngadat
+          // Always react ⏳ (cheap, per message); gate the text notice so
+          // busy groups aren't flooded while the judge is down.
           await reactAnswer(g, ctx, '⏳')
           if (!g.busyAt || Date.now() - g.busyAt > BUSY_NOTICE_MS) {
             g.busyAt = Date.now()
@@ -345,7 +357,7 @@ export const handleF100Answer = async (
           return true
         }
         match = ai === -1 ? { kind: 'miss', index: -1 } : remember(ai)
-        // cuma "jelas gak cocok" versi AI yang layak di-cache
+        // Only the AI's "definitely not a match" verdict is worth caching.
         if (ai === -1 && !g.judge.has(guess)) g.judge.set(guess, -1)
       }
     }
@@ -373,7 +385,7 @@ export const startF100 = async (ctx: CommandContext): Promise<void> => {
   await ctx.react('⏳').catch(() => {})
   const q = await fetchQuestion()
   if (!q) {
-    // sumber soal lagi ngadat: lepas ⏳ dan diem, jangan lempar error ke chat
+    // Question source is down: drop the ⏳ and stay quiet. No error in chat.
     await ctx.react('').catch(() => {})
     return
   }
@@ -406,15 +418,15 @@ export const stopF100 = async (ctx: CommandContext): Promise<void> => {
   await renderF100(ctx, { ...g, open: g.open.map(() => true) }, 'Ronde dihentikan. Jawaban dibuka.')
 }
 
-// probe pipeline soal tanpa socket/key WA: F100_SELFTEST=1 bun src/lib/f100.ts
-// tambah F100_SELFTEST_DEGRADE=1 buat buktiin fallback pool saat API mati
+// Probe the question pipeline without a WA socket/key: F100_SELFTEST=1 bun src/lib/f100.ts
+// Add F100_SELFTEST_DEGRADE=1 to prove the pool fallback when the API is dead.
 if (process.env.F100_SELFTEST) {
   for (let i = 0; i < 5; i++) {
     const q = await fetchQuestion()
     console.log(q ? `ok ${q.jawaban.length} jawaban | ${q.soal}` : 'gagal: tidak dapat soal')
   }
   if (process.env.F100_SELFTEST_DEGRADE) {
-    wakafy.base = 'http://127.0.0.1:9' // API dimatikan
+    wakafy.base = 'http://127.0.0.1:9' // Kill the API
     const t = Date.now()
     const q = await fetchQuestion()
     console.log(q ? `pool fallback ok (${Date.now() - t}ms) ${q.jawaban.length} jawaban | ${q.soal}` : 'pool fallback gagal: kosong')
