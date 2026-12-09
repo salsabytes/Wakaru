@@ -9,9 +9,9 @@ import { fitFiles, type AiFileInput } from '../../../src/lib/ai/llm.ts'
 // raw bytes, so a plain phone photo used to be dropped without reaching the model.
 const SIDECAR = join(import.meta.dirname, '..', '..', '..', 'bin', process.platform === 'win32' ? 'sticker.exe' : 'sticker')
 
-// Shrinking runs on the Rust sidecar (no sharp): `sticker fit <in> <out> <bytes>`.
-// A binary built before the `fit` subcommand exists but answers with the generic
-// usage line, so probe the subcommand instead of trusting the file's presence.
+// Shrinking uses the Rust sidecar (no sharp): `sticker fit <in> <out> <bytes>`.
+// Old builds lack `fit` and print the generic usage line, so probe the
+// subcommand instead of trusting the file's presence.
 const supportsFit = (bin: string): boolean => {
   const r = spawnSync(bin, ['fit'], { encoding: 'utf8' })
   return /sticker\s+fit/i.test(`${r.stderr ?? ''}${r.stdout ?? ''}`)

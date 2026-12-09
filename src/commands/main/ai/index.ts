@@ -112,8 +112,8 @@ interface RepoSession { tools?: FileTools }
 const ensureTools = async (repo: RepoSession): Promise<FileTools> => (repo.tools ??= await createFileTools(REPO_ROOT))
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) + '\n[...]' : s)
 
-// Strip any raw tool-marker lines so a final reply never leaks "@read ..." to the
-// user; also drop the collapsed blank lines they leave behind.
+// Drop raw tool-marker lines from a final reply.
+// Result: the user never sees "@read ..." in the answer.
 const TOOL_LINE = /^\s*@(read|ls|grep|search|fetch|status|write|edit|rm|delete|send|test|typecheck|done|sh|bash|shell)\b/i
 const cleanToolMarkers = (text: string): string =>
   String(text || '')
@@ -142,8 +142,8 @@ const verifyChanges = async (tools: FileTools): Promise<string> => {
 interface RunOpts {
   canWrite: boolean
   intent: IntentDecision
-  // Called with a compact "step + real output" line after each tool runs, so the
-  // caller can persist a worklog and resume the task on the next message.
+  // Fires after each tool runs: one short "step + real output" line.
+  // The caller keeps these so a follow-up message can resume the task.
   onToolLog?: (entry: string) => void
 }
 
@@ -331,10 +331,11 @@ const runExchange = async (
       : wantsCmd && !wantsTests && wroteOnlyTests(wrotePaths)
         ? 'You wrote only test/ files, but the user asked for a FEATURE/COMMAND, not a test. Do NOT write under test/. Create the command under src/commands/<category>/<name>.ts (e.g. src/commands/main/test.ts) with the real run(ctx), then @typecheck and @done.'
         : writeNowMessage()
-  // The model is told "no narration", so @done often carries a terse "udah aman"
-  // with no description. Turn either into a concrete user-facing summary: keep a
-  // real one, otherwise ask once more (with the real tool transcript) for what
-  // changed + verification, and if that fails, describe it deterministically.
+  // The model is told "no narration", so @done is often a terse "udah aman".
+  // Goal: always send a real description.
+  //   1. A good summary stays as-is.
+  //   2. Too short? Ask once more, with the real tool transcript.
+  //   3. Still nothing? Describe deterministically (files + typecheck).
   const autoDescribe = (): string => {
     const files = [...new Set(wrotePaths)]
     const verify = lastTypecheck === 'ok' ? 'typecheck lolos' : lastTypecheck === 'failed' ? 'typecheck masih gagal' : ''
@@ -791,9 +792,9 @@ export default {
         decision = { ...decision, intent, reason: `${decision.reason} (continue active repo task)`, needs: { ...decision.needs, repo: true, write: intent === 'repo_edit', bot: false } }
       }
     }
-    // A task that already read files / asked for a write but was marked done without
-    // landing the change: an explicit "lanjut / belum selesai / fix lagi" must resume
-    // the edit, not start a fresh read-only turn that re-reads everything.
+    // Resume, don't restart.
+    // A write task marked done without landing the change: an explicit
+    // "lanjut / belum selesai / fix lagi" must edit, not re-read everything.
     const priorWantsWrite = !!prevTask && (prevTask.needsWrite || wantsCodeChange(prevTask.goal))
     const resumeWord =
       /\b(lanjut(?:in|kan)?|continue|terus(?:in|kan)?|belum (?:selesai|jadi|kelar|beres)|masih (?:error|gagal|salah|belum)|gagal|error lagi|fix lagi|cek lagi|benerin lagi|kerjakan)\b/i
@@ -839,8 +840,8 @@ export default {
     let toolsRun = 0
     let images: AiImage[] | undefined
     const repo: RepoSession | undefined = repoEnabled ? {} : undefined
-    // Carry the real tool results across messages so a follow-up continues the
-    // task instead of re-reading the same files from scratch.
+    // Carry real tool results across messages so follow-ups resume.
+    // Without this, every new message starts from zero and re-reads the same files.
     const toolLog: string[] = []
     const mergeWorklog = (prev: string[] | undefined, add: string[]): string[] => {
       const seen = new Map<string, string>()

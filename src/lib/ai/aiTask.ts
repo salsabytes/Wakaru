@@ -11,8 +11,8 @@ export interface AiTask {
   needsWrite: boolean
   touched: string[]
   notes: string[]
-  // Compact log of tool results already produced for this task (newest last) so a
-  // follow-up message can continue instead of re-running the same reads.
+  // Tool results already produced for this task, newest last.
+  // Lets a follow-up message continue the task instead of re-reading files.
   worklog?: string[]
   updatedAt: number
 }
