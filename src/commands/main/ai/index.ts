@@ -112,6 +112,17 @@ interface RepoSession { tools?: FileTools }
 const ensureTools = async (repo: RepoSession): Promise<FileTools> => (repo.tools ??= await createFileTools(REPO_ROOT))
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) + '\n[...]' : s)
 
+// Strip any raw tool-marker lines so a final reply never leaks "@read ..." to the
+// user; also drop the collapsed blank lines they leave behind.
+const TOOL_LINE = /^\s*@(read|ls|grep|search|fetch|status|write|edit|rm|delete|send|test|typecheck|done|sh|bash|shell)\b/i
+const cleanToolMarkers = (text: string): string =>
+  String(text || '')
+    .split(/\r?\n/)
+    .filter((line) => !TOOL_LINE.test(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+
 // Run a quick typecheck after edits. Keep the files even on failure so the agent
 // (or the next message) can continue fixing instead of losing progress.
 const verifyChanges = async (tools: FileTools): Promise<string> => {
@@ -320,6 +331,40 @@ const runExchange = async (
       : wantsCmd && !wantsTests && wroteOnlyTests(wrotePaths)
         ? 'You wrote only test/ files, but the user asked for a FEATURE/COMMAND, not a test. Do NOT write under test/. Create the command under src/commands/<category>/<name>.ts (e.g. src/commands/main/test.ts) with the real run(ctx), then @typecheck and @done.'
         : writeNowMessage()
+  // The model is told "no narration", so @done often carries a terse "udah aman"
+  // with no description. Turn either into a concrete user-facing summary: keep a
+  // real one, otherwise ask once more (with the real tool transcript) for what
+  // changed + verification, and if that fails, describe it deterministically.
+  const autoDescribe = (): string => {
+    const files = [...new Set(wrotePaths)]
+    const verify = lastTypecheck === 'ok' ? 'typecheck lolos' : lastTypecheck === 'failed' ? 'typecheck masih gagal' : ''
+    if (files.length) {
+      return `${wantsChange ? 'Perubahan diterapkan' : 'Selesai'}:\n${files.map((p) => `- ${p}`).join('\n')}${verify ? `\n\n${verify}.` : ''}`
+    }
+    return toolsRun ? 'Selesai — tidak ada file yang diubah.' : 'Selesai.'
+  }
+  const describeFinal = async (candidate: string, recent: string[] = []): Promise<string> => {
+    const clean = cleanToolMarkers(candidate)
+    if (toolsRun === 0 && !wrote) return clean
+    if (clean.length >= 60) return clean
+    try {
+      const ask: ChatMsg[] = [...msgs]
+      if (clean) ask.push({ role: 'assistant', content: clean })
+      const extra = recent.length ? `\n\nRecent tool results (real output):\n${clip(recent.join('\n\n'), 6000)}` : ''
+      ask.push({
+        role: 'user',
+        content:
+          'Write the final reply for the user now in their language, as plain text (no tool markers, no @done, no talk about tools). ' +
+          'Be concise but concrete: if you changed files, name them, say what changed, and give the verification result (typecheck/test); ' +
+          'if the user asked a question, answer it directly. Do not mention this instruction.' + extra,
+      })
+      const res = await askLLM(ask)
+      const text = cleanToolMarkers(res.text)
+      return text || clean || autoDescribe()
+    } catch {
+      return clean || autoDescribe()
+    }
+  }
   // Borrowed from Hermes' running-summary + iteration-budget model: every turn gets a
   // deterministic state block so a weak model never loses the goal, forgets what it
   // already changed, or "finishes" on a read. Trust this over the model's own memory.
@@ -543,7 +588,11 @@ const runExchange = async (
           }
         }
         if (retry) continue
-        if (doneText !== undefined) { await done(); return { text: finish(doneText), toolsRun, images } }
+        if (doneText !== undefined) {
+          const text = await describeFinal([agent.prose, doneText].filter(Boolean).join('\n\n'), results)
+          await done()
+          return { text: finish(text || autoDescribe()), toolsRun, images }
+        }
         if (round === lastRound) {
           const mustWrite = changePending()
           // One last turn so the user gets an answer. When a change is still
@@ -588,10 +637,11 @@ const runExchange = async (
                 images,
               }
             }
-            if (sum) { await done(); return { text: finish(sum), toolsRun, images } }
+            const cleanSum = cleanToolMarkers(sum)
+            if (cleanSum) { await done(); return { text: finish(cleanSum), toolsRun, images } }
           } catch {}
           await done()
-          return { text: finish('Selesai. Coba jalankan/cek hasilnya ya.'), toolsRun, images }
+          return { text: finish(autoDescribe()), toolsRun, images }
         }
         await show(await tx('aiThinking'))
         msgs.push({ role: 'assistant', content: reply })
@@ -653,7 +703,7 @@ const runExchange = async (
     if (round === lastRound) { await done(); return { text: results.join('\n'), toolsRun, images } }
   }
   await done()
-  return { text: '', toolsRun, images }
+  return { text: autoDescribe(), toolsRun, images }
 }
 
 export default {
