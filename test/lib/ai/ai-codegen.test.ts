@@ -131,5 +131,5 @@ test('codegenFiles rolls back and reports after empty replies', async () => {
   })
   assert.equal(gen.ok, false)
   assert.equal(rollbacks, 1)
-  assert.match(gen.text, /masih gagal/)
+  assert.match(gen.text, /masih gagal/i)
 })

@@ -1,12 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fitFiles, type AiFileInput } from '../../../src/lib/ai/llm.ts'
 
 // The ext endpoint hard-rejects bodies over 256 KiB, and base64 costs 4/3 the
 // raw bytes, so a plain phone photo used to be dropped without reaching the model.
 const SIDECAR = join(import.meta.dirname, '..', '..', '..', 'bin', process.platform === 'win32' ? 'sticker.exe' : 'sticker')
+
+// Shrinking runs on the Rust sidecar (no sharp): `sticker fit <in> <out> <bytes>`.
+// A binary built before the `fit` subcommand exists but answers with the generic
+// usage line, so probe the subcommand instead of trusting the file's presence.
+const supportsFit = (bin: string): boolean => {
+  const r = spawnSync(bin, ['fit'], { encoding: 'utf8' })
+  return /sticker\s+fit/i.test(`${r.stderr ?? ''}${r.stdout ?? ''}`)
+}
 
 // Minimal valid JPEG: 1x1 white pixel from a base64 constant, padded with a
 // COM segment so the test controls the byte size without shipping fixtures.
@@ -41,6 +50,10 @@ test('a non-image over budget is dropped, not silently kept', async () => {
 test('an oversized image is shrunk to fit instead of being dropped', async (t) => {
   if (!existsSync(SIDECAR)) {
     t.skip('sticker sidecar not built')
+    return
+  }
+  if (!supportsFit(SIDECAR)) {
+    t.skip('sticker sidecar predates the `fit` subcommand (rebuild: npm run build:sticker)')
     return
   }
   // 600 KB of JPEG-ish payload: way over a 150 KB body share

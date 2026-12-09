@@ -24,6 +24,18 @@ test('isRecentRepoTask keeps finished changes available for follow-ups', () => {
   assert.equal(task.isRecentRepoTask('c:s', -1), false)
 })
 
+test('worklog carries prior tool results across messages', () => {
+  task.setTask('c:w', { intent: 'repo_edit', goal: 'fix buttons', plan: [], step: 0, status: 'active', needsWrite: true, touched: [], notes: [], worklog: ['? read src/lib/wa/buttons.ts\nsendList/sendButtons use relayMessage'] })
+  assert.match(task.formatTaskWorklog('c:w'), /read src\/lib\/wa\/buttons\.ts/)
+  // Continuing the task (setTask without worklog) must keep the prior worklog.
+  task.setTask('c:w', { intent: 'repo_edit', goal: 'fix buttons', plan: [], step: 0, status: 'active', needsWrite: true, touched: [], notes: [] })
+  assert.match(task.formatTaskWorklog('c:w'), /sendList\/sendButtons/)
+  // A fresh task resets it.
+  task.setTask('c:w', { intent: 'repo_edit', goal: 'other', plan: [], step: 0, status: 'active', needsWrite: true, touched: [], notes: [], worklog: [] })
+  assert.equal(task.formatTaskWorklog('c:w'), '')
+  task.clearTask('c:w')
+})
+
 test.after(async () => {
   disk.flushAll()
   await disk.whenIdle()

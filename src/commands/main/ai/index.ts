@@ -13,7 +13,7 @@ import { clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge
 import { handleMemoryIntent, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
 import { CONTINUE_HINT, intentToMode, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
-import { clearTask, formatTaskHint, formatTaskScratchpad, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
+import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
 import { parseRuns, runTool } from './tools.ts'
@@ -131,6 +131,9 @@ const verifyChanges = async (tools: FileTools): Promise<string> => {
 interface RunOpts {
   canWrite: boolean
   intent: IntentDecision
+  // Called with a compact "step + real output" line after each tool runs, so the
+  // caller can persist a worklog and resume the task on the next message.
+  onToolLog?: (entry: string) => void
 }
 
 interface ExchangeResult {
@@ -517,6 +520,7 @@ const runExchange = async (
             }
           }
           if (bad) failed = true
+          if (action.tool !== 'done') opts?.onToolLog?.(`${stepLabel(action.tool, (action as any).arg || '')}\n${clip(out, 700)}`)
           if (action.tool === 'typecheck') lastTypecheck = bad ? 'failed' : 'ok'
           if (running) {
             toolsRun++
@@ -737,6 +741,16 @@ export default {
         decision = { ...decision, intent, reason: `${decision.reason} (continue active repo task)`, needs: { ...decision.needs, repo: true, write: intent === 'repo_edit', bot: false } }
       }
     }
+    // A task that already read files / asked for a write but was marked done without
+    // landing the change: an explicit "lanjut / belum selesai / fix lagi" must resume
+    // the edit, not start a fresh read-only turn that re-reads everything.
+    const priorWantsWrite = !!prevTask && (prevTask.needsWrite || wantsCodeChange(prevTask.goal))
+    const resumeWord =
+      /\b(lanjut(?:in|kan)?|continue|terus(?:in|kan)?|belum (?:selesai|jadi|kelar|beres)|masih (?:error|gagal|salah|belum)|gagal|error lagi|fix lagi|cek lagi|benerin lagi|kerjakan)\b/i
+    const resumingTask = !forced && !TOPIC_BREAK.test(query) && priorWantsWrite && isRecentRepoTask(histKey) && resumeWord.test(query)
+    if (resumingTask) {
+      decision = { ...decision, intent: 'repo_edit', reason: `${decision.reason} (resume unfinished repo write)`, needs: { ...decision.needs, repo: true, write: true, bot: false } }
+    }
     const wantsChangeReq = wantsCodeChange(query) || decision.intent === 'repo_edit'
     const explainReq = /(jelas(?:in|kan)|explain|gimana cara|bagaimana cara|cara kerja|how (?:do|does|to|it))/i.test(query)
     let canWrite = repoEnabled && (
@@ -751,7 +765,7 @@ export default {
 
     // task memory
     if (!imageSearchReq && (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || (decision.intent === 'research' && repoEnabled))) {
-      const continuing = continuingRepoTask && (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || decision.intent === 'research')
+      const continuing = (continuingRepoTask || resumingTask) && (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || decision.intent === 'research')
       const intentForTask = canWrite ? 'repo_edit' : decision.intent
       setTask(histKey, {
         intent: intentForTask,
@@ -762,6 +776,7 @@ export default {
         needsWrite: canWrite,
         touched: continuing ? prevTask!.touched : [],
         notes: continuing ? prevTask!.notes : [],
+        worklog: continuing ? prevTask!.worklog ?? [] : [],
       })
     } else if (decision.intent === 'chat' || decision.intent === 'build' || decision.intent === 'bot_action') {
       const refine = recentRepo && !TOPIC_BREAK.test(query) && CONTINUE_HINT.test(query)
@@ -774,8 +789,24 @@ export default {
     let toolsRun = 0
     let images: AiImage[] | undefined
     const repo: RepoSession | undefined = repoEnabled ? {} : undefined
+    // Carry the real tool results across messages so a follow-up continues the
+    // task instead of re-reading the same files from scratch.
+    const toolLog: string[] = []
+    const mergeWorklog = (prev: string[] | undefined, add: string[]): string[] => {
+      const seen = new Map<string, string>()
+      for (const e of [...(prev ?? []), ...add]) seen.set(e.split('\n')[0] ?? e, e)
+      return [...seen.values()].slice(-12)
+    }
+    const repoContinuation =
+      repoEnabled && (continuingRepoTask || resumingTask || (!!prevTask?.worklog?.length && isRecentRepoTask(histKey))) &&
+      (decision.intent === 'repo_read' || decision.intent === 'repo_edit' || decision.intent === 'research')
+    const priorWork = repoContinuation ? formatTaskWorklog(histKey) : ''
+    const taskContext = [
+      formatTaskScratchpad(histKey),
+      priorWork ? `PRIOR TOOL WORK (already executed in this task - do NOT re-read these; continue from here and act: @edit/@write then @typecheck/@done):\n${priorWork}` : '',
+    ].filter(Boolean).join('\n\n')
     try {
-      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: formatTaskScratchpad(histKey) || undefined })
+      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined })
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
         system,
@@ -784,7 +815,11 @@ export default {
       ]
       setAiBusy(true)
       try {
-        const ex = await runExchange(msgs, ctx, repoEnabled || decision.intent === 'research', repo, { canWrite, intent: decision })
+        const ex = await runExchange(msgs, ctx, repoEnabled || decision.intent === 'research', repo, {
+          canWrite,
+          intent: decision,
+          onToolLog: (entry) => { toolLog.push(entry) },
+        })
         finalText = ex.text
         toolsRun = ex.toolsRun
         images = ex.images
@@ -792,6 +827,7 @@ export default {
         finalText = `? ${(err as Error).message}`
       } finally {
         setAiBusy(false)
+        if (toolLog.length && getTask(histKey)) updateTask(histKey, { worklog: mergeWorklog(prevTask?.worklog, toolLog) })
       }
     } catch (err) {
       finalText = `? ${(err as Error).message}`

@@ -11,6 +11,9 @@ export interface AiTask {
   needsWrite: boolean
   touched: string[]
   notes: string[]
+  // Compact log of tool results already produced for this task (newest last) so a
+  // follow-up message can continue instead of re-running the same reads.
+  worklog?: string[]
   updatedAt: number
 }
 
@@ -31,6 +34,7 @@ for (const [k, v] of Object.entries(readJson<Record<string, AiTask>>('ai-task.js
     needsWrite: !!v.needsWrite,
     touched: Array.isArray(v.touched) ? v.touched.map(String).slice(-12) : [],
     notes: Array.isArray(v.notes) ? v.notes.map(String).slice(-4) : [],
+    worklog: Array.isArray(v.worklog) ? v.worklog.map(String).slice(-12) : [],
     updatedAt: Number(v.updatedAt) || Date.now(),
   })
 }
@@ -54,7 +58,8 @@ export const getTask = (key: string): AiTask | undefined => {
 }
 
 export const setTask = (key: string, task: Omit<AiTask, 'updatedAt'>): AiTask => {
-  const next: AiTask = { ...task, updatedAt: Date.now() }
+  const prev = tasks.get(key)
+  const next: AiTask = { ...task, worklog: task.worklog ?? prev?.worklog ?? [], updatedAt: Date.now() }
   tasks.set(key, next)
   prune()
   saveJson('ai-task.json')
@@ -70,6 +75,7 @@ export const updateTask = (key: string, patch: Partial<AiTask>): AiTask | undefi
     plan: Array.isArray(patch.plan) ? patch.plan.slice(0, 8) : cur.plan,
     touched: Array.isArray(patch.touched) ? patch.touched.slice(-12) : cur.touched,
     notes: Array.isArray(patch.notes) ? patch.notes.slice(-4) : cur.notes,
+    worklog: Array.isArray(patch.worklog) ? patch.worklog.slice(-12) : cur.worklog,
     updatedAt: Date.now(),
   }
   tasks.set(key, next)
@@ -111,4 +117,10 @@ export const formatTaskScratchpad = (key: string): string => {
   if (t.touched.length) lines.push(`touched: ${t.touched.slice(-6).join(', ')}`)
   if (t.notes.length) lines.push(`notes: ${t.notes.slice(-2).join(' ; ')}`)
   return lines.join('\n')
+}
+
+export const formatTaskWorklog = (key: string): string => {
+  const t = getTask(key)
+  if (!t?.worklog?.length) return ''
+  return t.worklog.slice(-8).join('\n\n')
 }
