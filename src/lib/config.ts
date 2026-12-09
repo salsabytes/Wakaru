@@ -44,6 +44,15 @@ let mode: Mode = (() => {
 
 export const botMode = (): Mode => mode
 
+// Who may be answered at all. This is a sender trust gate, not a group-only
+// filter: in self/private a stranger's DM must not reach commands, the AI
+// fallback, or autodl either. fromMe keeps the linked account working even
+// when its number is not listed in owners.
+export const modeAllows = (mode: Mode, who: { fromMe: boolean; owner: boolean }): boolean => {
+  if (mode === 'public' || mode === 'all') return true
+  return who.fromMe || who.owner
+}
+
 export const BARE_TOKENS = ['none', 'off', 'bare']
 
 const cleanPrefixes = (src: unknown): string[] => [

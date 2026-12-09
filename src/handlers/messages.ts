@@ -7,7 +7,7 @@ import { makeSender, type Sender } from '../lib/wa/sender.ts'
 import { withSlot, cooldownLeft } from '../lib/queue.ts'
 import { logger } from '../lib/logger.ts'
 import { tx } from '../lib/lang.ts'
-import { OWNERS, botBare, botMode, botPrefixes, isOwner, prefixBody, usedPrefix } from '../lib/config.ts'
+import { OWNERS, botBare, botMode, isOwner, modeAllows, botPrefixes, prefixBody, usedPrefix } from '../lib/config.ts'
 import { aiHasHistory } from '../lib/ai/aiHistory.ts'
 import { rememberAiMedia } from '../lib/ai/aiMediaMemory.ts'
 import { pendingPlay, handlePlayPick, parsePick } from '../lib/play.ts'
@@ -137,11 +137,14 @@ export async function handleMessagesUpsert(upsert: BaileysEventMap['messages.ups
     if (m.fromMe && !isOwner(m.sender) && botMode() !== 'self' && botMode() !== 'all') continue
 
     const sender = m.fromMe ? (waka.user?.id ?? m.sender) : m.sender
+    const allowed = modeAllows(botMode(), { fromMe: m.fromMe, owner: isOwner(sender) })
     // Pending `.ss` session: the answer is often a media-only message (voice
     // note / audio file) that never reaches command dispatch, so it's claimed here.
-    if (await handleSoundStickerInput(msg, m, sender)) continue
-    // Media-only message (no text/button): stash it so `.ai` can use it later
+    if (allowed && (await handleSoundStickerInput(msg, m, sender))) continue
+    // Media-only message (no text/button): stash it so `.ai` can use it later.
+    // Mode-excluded senders are not served at all, so don't stash for them.
     if (!m.text && !m.button) {
+      if (!allowed) continue
       void rememberAiMedia(m, sender).catch((err) => logger.warn('ai media remember error:', err))
       // Silent stashing looks like "documents aren't supported".
       // Confirm receipt for documents sent in DMs.
@@ -298,6 +301,11 @@ async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string
   const text = m.text
   const send = makeSender(() => waka, jid, msg)
 
+  // Mode gates everyone the bot must not serve — DMs included. A DM is still a
+  // stranger talking to the bot, so in self/private nothing downstream (AI
+  // fallback, autodl, commands) may run for them.
+  if (!modeAllows(botMode(), { fromMe: m.fromMe, owner: isOwner(sender) })) return
+
   // only active play sessions/buttons are consumed; plain "1" with no session falls through
   const playBtn = !!m.button?.id?.startsWith('play:')
   const pick = !usedPrefix(text) ? pendingPlay(m.chat, sender) : undefined
@@ -373,9 +381,6 @@ async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string
     return
   }
   if (await blockedByCooldown(sender, cmd, send)) return
-  const mode = botMode()
-  // DMs are inherently targeted at the bot, mode filter should ONLY apply in groups
-  if (m.isGroup && mode !== 'public' && mode !== 'all' && !m.fromMe && !isOwner(sender)) return
 
   let isAdmin = false
   let isBotAdmin = false
