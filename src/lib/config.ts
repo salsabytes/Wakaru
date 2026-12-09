@@ -104,15 +104,19 @@ export const setPrefixes = (next: unknown, allowBare?: boolean): string[] => {
 // body after the (longest-match) prefix; undefined = no prefix used.
 // bare mode (empty list or bare flag): whole text is the body.
 export const prefixBody = (text: string): string | undefined => {
+  const lower = text.toLowerCase()
   const hit = prefixes
-    .filter((p) => text.startsWith(p))
+    .filter((p) => lower.startsWith(p.toLowerCase()))
     .sort((a, b) => b.length - a.length)[0]
   if (hit !== undefined) return text.slice(hit.length).trim()
   return bare || !prefixes.length ? text.trim() : undefined
 }
 
 // bare mode never counts as prefixed (so .play picks still work there)
-export const usedPrefix = (text: string): boolean => prefixes.length > 0 && prefixes.some((p) => text.startsWith(p))
+export const usedPrefix = (text: string): boolean => {
+  const lower = text.toLowerCase()
+  return prefixes.length > 0 && prefixes.some((p) => lower.startsWith(p.toLowerCase()))
+}
 
 export const setMode = (next: Mode): Mode => {
   mode = next
