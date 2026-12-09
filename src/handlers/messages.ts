@@ -7,7 +7,7 @@ import { makeSender, type Sender } from '../lib/wa/sender.ts'
 import { withSlot, cooldownLeft } from '../lib/queue.ts'
 import { logger } from '../lib/logger.ts'
 import { tx } from '../lib/lang.ts'
-import { OWNERS, botBare, botMode, isOwner, modeAllows, botPrefixes, prefixBody, usedPrefix } from '../lib/config.ts'
+import { OWNERS, botBare, botMode, isOwner, modeAllows, modeAllowsImplicit, botPrefixes, prefixBody, usedPrefix } from '../lib/config.ts'
 import { aiHasHistory } from '../lib/ai/aiHistory.ts'
 import { rememberAiMedia } from '../lib/ai/aiMediaMemory.ts'
 import { pendingPlay, handlePlayPick, parsePick } from '../lib/play.ts'
@@ -170,6 +170,10 @@ const BARE_WINDOW_MS = 60_000
 const bareSeen = new Map<string, number>()
 
 const aiFallback = async (m: SerializedMessage, sender: string, text: string): Promise<Parsed> => {
+  // self mode means "commands only": no implicit AI answers to plain chat,
+  // reply-to-bot, or document captions. An explicit `.ai …` still works,
+  // because that never reaches this fallback.
+  if (!modeAllowsImplicit(botMode())) return { cmd: undefined, queryText: text.trim(), args: [] }
   const isReplyToBot =
     !!m.quoted?.sender &&
     !!waka.user?.id &&

@@ -53,6 +53,12 @@ export const modeAllows = (mode: Mode, who: { fromMe: boolean; owner: boolean })
   return who.fromMe || who.owner
 }
 
+// self mode promises "only commands from this account": implicit replies (the
+// AI fallback that answers plain chat / reply-to-bot / document captions) are
+// not commands, so they stay off. private stays on — it only limits *who*
+// may talk to the bot, not what it answers.
+export const modeAllowsImplicit = (mode: Mode): boolean => mode !== 'self'
+
 export const BARE_TOKENS = ['none', 'off', 'bare']
 
 const cleanPrefixes = (src: unknown): string[] => [
