@@ -1,4 +1,4 @@
-import { proto, generateWAMessageFromContent, prepareWAMessageMedia, isJidGroup, type WASocket, type BinaryNode } from 'baileys'
+import { proto, generateWAMessageFromContent, prepareWAMessageMedia, isJidGroup, getBizNodeForMessage, type WASocket, type BinaryNode } from 'baileys'
 
 export interface Button {
   id?: string
@@ -135,13 +135,9 @@ export interface LegacyListContent {
 // multi-device companions (Web/Desktop) where native_flow buttons often
 // don't. Replies arrive as listResponseMessage, which the serializer maps
 // to the same button ids (singleSelectReply.selectedRowId).
-// A legacy listMessage must travel with <biz><list/></biz> or WhatsApp Web
-// drops it silently (no error, nothing renders). Matches Baileys'
-// getBizNodeForMessage: SINGLE_SELECT payload => type="single_select" v2.
-const listBizNode = (): BinaryNode[] => [
-  { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] },
-]
-
+// A legacy listMessage must travel with the <biz><list/></biz> node or
+// WhatsApp Web drops it silently (no error, nothing renders). Baileys 7.2
+// builds that node itself; let it decide instead of hand-rolling one.
 export async function sendLegacyList(sock: WASocket, jid: string, o: LegacyListContent) {
   const listMessage = proto.Message.ListMessage.create({
     description: o.text,
@@ -158,7 +154,8 @@ export async function sendLegacyList(sock: WASocket, jid: string, o: LegacyListC
     })),
   })
   const msg = generateWAMessageFromContent(jid, { listMessage }, { userJid: sock.user!.id })
-  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id!, additionalNodes: listBizNode() })
+  const biz = getBizNodeForMessage(msg.message)
+  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id!, additionalNodes: biz ? [biz] : [] })
   return msg
 }
 
