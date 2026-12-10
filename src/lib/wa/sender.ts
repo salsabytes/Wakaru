@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { WAMessage, WAMessageKey, WASocket } from 'baileys'
-import { sendButtons, sendList, type Button, type ListContent } from './buttons.ts'
+import { sendButtons, sendList, sendLegacyList, type Button, type ListContent, type LegacyListContent } from './buttons.ts'
 
 const exec = promisify(execFile)
 
@@ -130,6 +130,7 @@ export const makeSender = (sock: WASocket | (() => WASocket), chat: string, quot
     },
     buttons: async (buttons: Button[], text: string, footer?: string) => { await sendButtons(typeof sock === 'function' ? sock() : sock, chat, { text, footer, buttons }) },
     list: async (o: ListContent) => { await sendList(typeof sock === 'function' ? sock() : sock, chat, o) },
+    legacyList: async (o: LegacyListContent) => { await sendLegacyList(typeof sock === 'function' ? sock() : sock, chat, o) },
   }
 }
 

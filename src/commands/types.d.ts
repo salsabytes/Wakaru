@@ -1,6 +1,6 @@
 import type { WASocket } from 'baileys'
 import type { MediaMeta } from '../lib/wa/serialize.ts'
-import type { ListContent } from '../lib/wa/buttons.ts'
+import type { ListContent, LegacyListContent } from '../lib/wa/buttons.ts'
 
 declare global {
   interface Command {
@@ -49,6 +49,7 @@ declare global {
     sendButtons: (buttons: { id?: string; text: string; url?: string }[], text: string, footer?: string) => Promise<void>
 
     sendList: (o: ListContent) => Promise<void>
+    sendLegacyList: (o: LegacyListContent) => Promise<void>
   }
 }
 

@@ -48,6 +48,11 @@ export const runTool = async (r: { name: string; args: string }, ctx: CommandCon
         visible = true
         await ctx.sendList(o)
       },
+      sendLegacyList: async (o) => {
+        captured.push(`${o.text} ${o.sections.flatMap((s) => s.rows.map((r) => r.title)).join(' | ')}`)
+        visible = true
+        await ctx.sendLegacyList(o)
+      },
       sendButtons: async (buttons, text, footer) => {
         captured.push(text)
         visible = true

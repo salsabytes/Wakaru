@@ -7,7 +7,6 @@ import { tx } from './lang.ts'
 import { logger } from './logger.ts'
 import { getSock } from '../socket.ts'
 import { makeSender, type Sender } from './wa/sender.ts'
-import { sendLegacyList } from './wa/buttons.ts'
 import type { SerializedMessage } from './wa/serialize.ts'
 
 export interface PendingPlay {
@@ -224,7 +223,7 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
   // as button ids (play:N), so picking below is unchanged; the numbered
   // text stays in the body so number replies keep working too.
   // Row titles cap at 24 chars (WhatsApp legacy list limit).
-  await sendLegacyList(ctx.sock, ctx.chat, {
+  await ctx.sendLegacyList({
     text: `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
     buttonText: '🎵 Pilih lagu',
     footer: await tx('listFooter'),

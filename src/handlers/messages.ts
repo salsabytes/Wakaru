@@ -297,6 +297,7 @@ const ctxFallback = (text: string, m: SerializedMessage, sender: string, msg: WA
   sendDocument: send.document,
   sendButtons: (buttons, text, footer) => send.buttons(buttons, text, footer),
   sendList: (o) => send.list(o),
+  sendLegacyList: (o) => send.legacyList(o),
 })
 
 async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string): Promise<void> {
@@ -428,6 +429,7 @@ async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string
     sendDocument: send.document,
     sendButtons: (buttons, text, footer) => send.buttons(buttons, text, footer),
     sendList: (o) => send.list(o),
+    sendLegacyList: (o) => send.legacyList(o),
   }
 
   try {
