@@ -34,7 +34,7 @@ export default {
 
     await ctx.react('⏳')
     try {
-      const input: GroupStatusInput = { text: text || undefined }
+      const input: GroupStatusInput = { text: text || undefined, authorJid: ctx.sender }
       if (media) {
         const buf = await media.download()
         if (buf.length > MEDIA_MAX) {
