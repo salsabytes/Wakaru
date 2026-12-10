@@ -33,7 +33,8 @@ export interface SerializedMessage {
 }
 
 const bodyOf = (msg: WAMessage): [string, any] => {
-  // getContentType skips header fields like messageContextInfo — Object.keys()[0] would pick the header and drop taps
+  // getContentType skips header fields like messageContextInfo.
+  // Object.keys()[0] would pick the header instead and drop button taps.
   const message = normalizeMessageContent(msg.message as any)
   const mtype = getContentType(message) ?? ''
   return [mtype, (message as any)?.[mtype] ?? {}]

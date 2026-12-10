@@ -33,8 +33,10 @@ const installDeps = (): void => {
 const typecheck = (): void => {
   sh('npx', ['tsc', '--noEmit'], 180_000)
 }
-// sticker build failure only warns — bot works without it (matches install.sh); fatal only on fresh installs where bin/ is empty
-// on Windows npm can't always resolve `bash` (Git/msys bash isn't on PATH), so call bash.exe via explicit path
+// Sticker build failure only warns — the bot works without it (matches
+// install.sh). Fatal only on fresh installs where bin/ is empty.
+// On Windows, npm can't always resolve `bash` (Git/msys bash isn't on
+// PATH), so call bash.exe via an explicit path.
 const findBash = (): string | null => {
   if (process.platform !== 'win32') return 'bash'
   const candidates = [

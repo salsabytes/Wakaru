@@ -195,7 +195,8 @@ export const heuristicIntent = (
     const w = isWriteIntentText(raw)
     const readish = looksLikeRepoQuestion(raw)
     const explain = EXPLAIN_REPO.test(raw)
-    // "bikin/ubah/hapus/tambah command|fitur|file..." = change request => edit, unless user is asking to explain.
+    // "bikin/ubah/hapus/tambah command|fitur|file..." = change request => edit.
+    // (Unless the user is asking to explain.)
     const intent: TaskIntent = w && !explain ? 'repo_edit' : readish || explain ? 'repo_read' : 'repo_read'
     return { intent, confidence: 'high', reason: 'strong repo signal', needs: { repo: true, web: false, bot: false, write: intent === 'repo_edit' } }
   }

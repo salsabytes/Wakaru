@@ -1,4 +1,5 @@
-// Minimal JSON persistence for in-memory stores: read at boot, throttled save on change, flush on exit.
+// Minimal JSON persistence for in-memory stores.
+// Read at boot. Throttled save on change. Flush on exit.
 // One process writes these files (the bot), so simple writes are enough — no locking.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'

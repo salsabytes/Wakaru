@@ -56,7 +56,8 @@ const nativeButton = (b: Button) =>
         buttonParamsJson: JSON.stringify({ display_text: b.text, id: b.id ?? '' }),
       }
 
-// biz attrs must match the battle-tested shape — empty attrs render buttons but some clients never wire taps
+// Biz attrs must match the battle-tested shape.
+// Empty attrs render the buttons, but some clients never wire the taps.
 async function relayInteractive(sock: WASocket, jid: string, interactiveMessage: proto.Message.IInteractiveMessage) {
   const msg = generateWAMessageFromContent(jid, { interactiveMessage }, { userJid: sock.user!.id })
   const additionalNodes: BinaryNode[] = [

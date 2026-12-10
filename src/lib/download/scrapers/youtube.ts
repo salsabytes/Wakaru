@@ -48,13 +48,10 @@ const innertubeSearch = async (query: string): Promise<YtResult[]> => {
   return parseYtSearch(await res.json())
 }
 
-// --- search cache, throttle, circuit breaker ---
-// YouTube rate-limits per IP, and bursts are the main trigger. Three cheap
-// guards in front of every network search:
-// - cache: repeated queries (the norm in groups) never hit the network twice
-// - throttle: searches run one at a time, >=1s apart
-// - breaker: after a /sorry redirect, stop scraping for 90s and fail fast
-//   (serving stale cache when we have it) instead of hammering a locked door
+// Search guards. YouTube rate-limits per IP; bursts are the main trigger.
+// - cache: repeat queries (the norm in groups) skip the network (15 min TTL)
+// - throttle: one search at a time, >=1s apart
+// - breaker: after /sorry, stop 90s; serve stale cache, else fail fast
 const SEARCH_TTL = 15 * 60_000
 const SEARCH_CACHE_MAX = 100
 const SEARCH_GAP_MS = 1000
@@ -85,13 +82,11 @@ const throttledSearch = <T>(fn: () => Promise<T>): Promise<T> => {
   return run
 }
 
-// Results-page scrape (fallback). Sent as Googlebot, like yt-search:
-// YouTube serves crawlers a consistent page with no browser warnings.
-// (Live A/B: identical status/parse results to Chrome UA — the rate limit
-// itself is per-IP, so cache/throttle/breaker above stay the real guards.)
-// redirect: 'manual' — under bursts, YouTube 302s to google.com/sorry (rate
-// limit); following it loops into an opaque fetch error. A 3xx here means
-// "back off": trip the breaker, don't retry.
+// Fallback scrape, sent as Googlebot like yt-search: crawlers get a
+// consistent page, no browser warnings. (The limit is still per-IP —
+// cache/throttle/breaker above are the real guards.)
+// redirect: 'manual' — bursts 302 to google.com/sorry; following it loops
+// into an opaque fetch error. A 3xx means: back off, trip the breaker.
 const GOOGLEBOT_UA = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
 const scrapeSearch = async (query: string): Promise<YtResult[]> => {
   const delays = [2000, 5000]

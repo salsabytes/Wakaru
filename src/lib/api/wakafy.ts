@@ -64,7 +64,8 @@ export const wakafy = {
   },
 
   error(status: number, snippet: string): Error {
-    // server answers errors as {"error": "..."} - unwrap it so humans see the message, not raw JSON/HTML
+    // Server errors arrive as {"error": "..."}.
+    // Unwrap it so humans see the message, not raw JSON/HTML.
     const html = /<html|<!doctype/i.test(snippet)
     const htmlMsg = html
       ? (snippet.match(/<h1[^>]*>([^<]+)</i)?.[1] || snippet.match(/<title[^>]*>([^<]+)</i)?.[1] || '').trim()
@@ -292,7 +293,8 @@ export const wakafy = {
     return { title, media }
   },
 
-  // resolve CDN links without downloading; used when WhatsApp/Baileys fetches the image (e.g. carousel)
+  // Resolve CDN links without downloading.
+  // Used when WhatsApp/Baileys fetches the image itself (e.g. carousel).
   async links(
     path: string,
     rawUrl: string,

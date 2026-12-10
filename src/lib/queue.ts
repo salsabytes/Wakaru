@@ -14,7 +14,8 @@ export const cooldownLeft = (key: string, sec: number): number => {
   return Math.max(1, Math.ceil((last + sec * 1000 - Date.now()) / 1000))
 }
 
-// one global slot pool — worst case ≈300MB RAM at N=4 concurrent downloads; split pools if it spikes
+// One global slot pool.
+// Worst case ≈300MB RAM at N=4 concurrent downloads. Split pools if it spikes.
 const SLOT_LIMIT = 4
 let running = 0
 const waiters: (() => void)[] = []

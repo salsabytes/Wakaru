@@ -107,7 +107,8 @@ export async function sendMedia(ctx: CommandContext, media: OutMedia[]): Promise
   if (dm) await ctx.reply(await tx('sentToDm', { n: media.length }))
 }
 
-// show 2-10 image items as a carousel card; fall back to normal media for singles, videos, mixed types, or >10
+// Show 2-10 image items as a carousel card.
+// Fall back to normal media for singles, videos, mixed types, or >10 items.
 export async function sendMediaOrCarousel(
   ctx: CommandContext,
   r: { title: string; media: { type: OutMedia['type']; buf: Buffer; url?: string }[] },
