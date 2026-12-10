@@ -10,8 +10,14 @@ import { generateWAMessageFromContent, getContentType, prepareWAMessageMedia, pr
 // through relayMessage(), same as src/lib/wa/buttons.ts does.
 //
 // ponytail: `3EB0` id prefix + the meta node are copied from the phone app and
-// from WhiskeySockets/Baileys#2903 (verified there for admin revoke); the send
-// path itself is not yet proven on a live socket.
+// from WhiskeySockets/Baileys#2903 (verified there for admin revoke).
+//
+// The wrap itself MUST happen in the socket's `patchMessageBeforeSending` hook,
+// not before relayMessage(): relayMessage reads the `<enc mediatype>` attr off
+// the RAW message via getMediaType() and only afterwards runs the patch. A
+// photo/video status wrapped too early has no top-level imageMessage, so the
+// mediatype marker disappears and WhatsApp drops the media without any error
+// (text needs no mediatype — that is why text statuses always worked).
 
 export const GROUP_STATUS_ID_PREFIX = '3EB0'
 
@@ -32,15 +38,44 @@ export const generateGroupStatusId = (): string =>
 // WA stores status text colours as 0xAARRGGBB fixed32, not a css string.
 const argb = (hex: string): number => parseInt(`FF${hex.replace('#', '').padStart(6, '0')}`, 16)
 
-/** Marks a built content as a group status and wraps it the way the app does. */
-export const wrapGroupStatus = (inner: proto.IMessage): proto.IMessage => {
+/** Flags the top-level content node as a group status (the raw send shape). */
+export const markGroupStatus = (inner: proto.IMessage): proto.IMessage => {
   const key = getContentType(inner)
   if (!key) throw new Error('groupStatus: empty message content')
   const body = inner[key] as { contextInfo?: proto.IContextInfo } & Record<string, unknown>
   body.contextInfo = { ...(body.contextInfo ?? {}), isGroupStatus: true }
+  return inner
+}
+
+/**
+ * `patchMessageBeforeSending` hook: turns a marked message into the
+ * groupStatusMessageV2 envelope relayMessage() encodes. Idempotent, and a no-op
+ * for every other message (Baileys runs the hook on all sends).
+ */
+export const wrapGroupStatus = (message: proto.IMessage): proto.IMessage => {
+  if (message.groupStatusMessageV2) return message
+  const node = message.extendedTextMessage ?? message.imageMessage ?? message.videoMessage
+  if (node?.contextInfo?.isGroupStatus !== true) return message
+  const secret = message.messageContextInfo?.messageSecret
+    ? Buffer.from(message.messageContextInfo.messageSecret)
+    : randomBytes(32)
+  // messageContextInfo belongs on the envelope, not on the inner message
+  const inner: proto.IMessage = { ...message }
+  delete inner.messageContextInfo
+  // The envelope is written onto the SAME object relayMessage received: rc14
+  // caches that reference for message retries and re-encodes it without calling
+  // this hook, so a copy here would leak the status as a normal group message
+  // whenever a member's device asks for a retry.
+  for (const k of ['extendedTextMessage', 'imageMessage', 'videoMessage'] as const) delete message[k]
+  delete message.messageContextInfo
   // written out explicitly instead of a dynamic key: the wrapper field has to
-  // survive WAProto.create() and a `{ [k]: v }` would hide the typo risk
-  return { groupStatusMessageV2: { message: inner } }
+  // survive WAProto.create()
+  return proto.Message.create(
+    Object.assign(message, {
+      messageContextInfo: { messageSecret: secret },
+      groupStatusMessageV2: { message: inner },
+    }),
+  )
 }
 
 const buildInner = async (sock: WASocket, input: GroupStatusInput): Promise<proto.IMessage> => {
@@ -60,7 +95,7 @@ const buildInner = async (sock: WASocket, input: GroupStatusInput): Promise<prot
 
 /** Publishes a 24h status to a specific group. Throws on failure. */
 export const sendGroupStatus = async (sock: WASocket, chat: string, input: GroupStatusInput): Promise<string> => {
-  const content = wrapGroupStatus(await buildInner(sock, input))
+  const content = markGroupStatus(await buildInner(sock, input))
   const msg = generateWAMessageFromContent(chat, content, {
     userJid: sock.user?.id ?? '',
     messageId: generateGroupStatusId(),

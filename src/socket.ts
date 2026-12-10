@@ -18,6 +18,7 @@ import {
   type WAVersion,
 } from 'baileys'
 import { getMessage } from './lib/wa/store.ts'
+import { wrapGroupStatus } from './lib/wa/groupStatus.ts'
 import { installPairingFix, requestPairingCode } from './lib/wa/pairing.ts'
 import { botMarkOnline } from './lib/config.ts'
 import { flushAll, whenIdle } from './lib/disk.ts'
@@ -130,6 +131,9 @@ export async function connectToWhatsApp(
     msgRetryCounterCache,
     callOfferCache,
     placeholderResendCache,
+    // group statuses: the v2 envelope has to be applied AFTER relayMessage read
+    // the media type off the raw message (see src/lib/wa/groupStatus.ts)
+    patchMessageBeforeSending: (message) => wrapGroupStatus(message),
     // low quality: skips the HD og:image fetch �?" saves data/RAM
     generateHighQualityLinkPreview: false,
   })
