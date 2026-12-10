@@ -208,6 +208,10 @@ export async function handlePlayPick(
 export async function startPlay(ctx: CommandContext): Promise<void> {
   const query = ctx.text.trim()
   if (!query) { await ctx.reply(await tx('playUsage', { prefix: ctx.prefix })); return }
+  // Search hits YouTube directly (rate-limited per IP) — separate cooldown key
+  // so this never blocks picking a result from the previous search.
+  const left = cooldownLeft(`${ctx.sender}:playsearch`, 3)
+  if (left) { await ctx.reply(`sabar dulu ${left} detik ya ⏳`); return }
   const results = await searchYouTube(query)
   if (!results.length) { await ctx.reply(await tx('noResults')); return }
   prunePending()
