@@ -85,16 +85,21 @@ const throttledSearch = <T>(fn: () => Promise<T>): Promise<T> => {
   return run
 }
 
-// Results-page scrape (fallback). redirect: 'manual' — under bursts, YouTube
-// 302s to google.com/sorry (rate limit); following it loops into an opaque
-// fetch error. A 3xx here means "back off": trip the breaker, don't retry.
+// Results-page scrape (fallback). Sent as Googlebot, like yt-search:
+// YouTube serves crawlers a consistent page with no browser warnings.
+// (Live A/B: identical status/parse results to Chrome UA — the rate limit
+// itself is per-IP, so cache/throttle/breaker above stay the real guards.)
+// redirect: 'manual' — under bursts, YouTube 302s to google.com/sorry (rate
+// limit); following it loops into an opaque fetch error. A 3xx here means
+// "back off": trip the breaker, don't retry.
+const GOOGLEBOT_UA = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
 const scrapeSearch = async (query: string): Promise<YtResult[]> => {
   const delays = [2000, 5000]
   for (let attempt = 0; ; attempt++) {
     try {
       const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, {
         headers: {
-          'User-Agent': UA,
+          'User-Agent': GOOGLEBOT_UA,
           'Accept-Language': 'en-US,en;q=0.9',
           Cookie: 'CONSENT=YES+cb.20240101-00-p0.en+FX+111; SOCS=CAI',
         },
