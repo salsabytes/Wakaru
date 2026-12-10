@@ -28,9 +28,10 @@ test('sendLegacyList relays a legacy listMessage with rows + cancel', async () =
   assert.equal(calls.length, 1)
   assert.equal(calls[0].jid, '123@g.us')
   assert.equal(calls[0].opts.messageId, msg.key.id)
-  // without the biz list node WA Web drops the message silently
+  // without the biz list node WA Web drops the message silently; the
+  // product_list type is the delivery trick, the payload stays SINGLE_SELECT
   assert.deepEqual(calls[0].opts.additionalNodes, [
-    { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] },
+    { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] },
   ])
   const lm = (calls[0].message.listMessage ?? {}) as any
   assert.equal(lm.buttonText, '🎵 Pilih lagu')

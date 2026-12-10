@@ -7,6 +7,7 @@ import { tx } from './lang.ts'
 import { logger } from './logger.ts'
 import { getSock } from '../socket.ts'
 import { makeSender, type Sender } from './wa/sender.ts'
+import { sendLegacyList } from './wa/buttons.ts'
 import type { SerializedMessage } from './wa/serialize.ts'
 
 export interface PendingPlay {
@@ -217,16 +218,17 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
   prunePending()
   clearStalePlayNotice(ctx.chat, ctx.sender)
   pending.set(`${ctx.chat}:${ctx.sender}`, { results, at: Date.now() })
-  // Native flow single_select: the "button list" that opens a pick sheet.
-  // This is the shape that worked before the legacy-list detour. Row numbers
-  // sit in the header; replying "2" / "2 mp4" still works as a fallback.
-  await ctx.sendList({
-    text: await tx('resultList', { query: query.slice(0, 80) }),
-    title: await tx('listTitle'),
+  const numbered = results.map((r, i) => `${i + 1}. ${r.title.slice(0, 60)}`).join('\n')
+  // Legacy listMessage (button that opens a list sheet), relayed with the
+  // product_list biz node. Numbered results stay in the body so replying
+  // with a number also works. Taps return play:N via listResponseMessage.
+  await sendLegacyList(ctx.sock, ctx.chat, {
+    text: `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
+    buttonText: '🎵 Pilih lagu',
     footer: await tx('listFooter'),
     sections: [{
       rows: [
-        ...results.map((r, i) => ({ header: String(i + 1), title: r.title.slice(0, 60), id: `play:${i + 1}` })),
+        ...results.map((r, i) => ({ title: `${i + 1}. ${r.title}`.slice(0, 24), id: `play:${i + 1}` })),
         { title: '❌ Batal', id: 'play:cancel' },
       ],
     }],
