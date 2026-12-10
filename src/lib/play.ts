@@ -228,7 +228,16 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
     footer: await tx('listFooter'),
     sections: [{
       rows: [
-        ...results.map((r, i) => ({ title: `${i + 1}. ${r.title}`.slice(0, 24), id: `play:${i + 1}` })),
+        // List row titles cap at 24 chars; the full name rides in the
+        // description (72-char cap) so long song titles aren't cut short.
+        ...results.map((r, i) => {
+          const numbered = `${i + 1}. ${r.title}`
+          return {
+            title: numbered.slice(0, 24),
+            ...(numbered.length > 24 ? { description: r.title.slice(0, 72) } : {}),
+            id: `play:${i + 1}`,
+          }
+        }),
         { title: '❌ Batal', id: 'play:cancel' },
       ],
     }],
