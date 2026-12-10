@@ -58,28 +58,28 @@ const nativeButton = (b: Button) =>
 
 // Biz attrs must match the battle-tested shape.
 // Empty attrs render the buttons, but some clients never wire the taps.
+const bizNodes = (): BinaryNode[] => [
+  {
+    tag: 'biz',
+    attrs: {
+      actual_actors: '2',
+      host_storage: '2',
+      privacy_mode_ts: String(Math.floor(Date.now() / 1000)),
+    },
+    content: [
+      {
+        tag: 'interactive',
+        attrs: { type: 'native_flow', v: '1' },
+        content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+      },
+      { tag: 'quality_control', attrs: { source_type: 'third_party' } },
+    ],
+  },
+]
+
 async function relayInteractive(sock: WASocket, jid: string, interactiveMessage: proto.Message.IInteractiveMessage) {
   const msg = generateWAMessageFromContent(jid, { interactiveMessage }, { userJid: sock.user!.id })
-  const additionalNodes: BinaryNode[] = [
-    {
-      tag: 'biz',
-      attrs: {
-        actual_actors: '2',
-        host_storage: '2',
-        privacy_mode_ts: String(Math.floor(Date.now() / 1000)),
-      },
-      content: [
-        {
-          tag: 'interactive',
-          attrs: { type: 'native_flow', v: '1' },
-          content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
-        },
-        { tag: 'quality_control', attrs: { source_type: 'third_party' } },
-      ],
-    },
-  ]
-
-  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id!, additionalNodes })
+  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id!, additionalNodes: bizNodes() })
   return msg
 }
 
@@ -126,18 +126,19 @@ export async function sendCarousel(sock: WASocket, jid: string, c: CarouselConte
 
 export interface LegacyListContent {
   text: string
+  title?: string
   buttonText: string
   footer?: string
   sections: { title?: string; rows: { title: string; description?: string; id: string }[] }[]
 }
 
-// Legacy listMessage. Kept for experiments only: current clients/server
-// silently drop it from personal accounts (relay resolves, nothing
-// renders, no error). Prefer sendList (native_flow + biz relay) in real
-// flows. If ever revived: replies are listResponseMessage, serialized to
-// button ids via singleSelectReply.selectedRowId.
+// Legacy listMessage via biz-tagged relay (same additionalNodes as the
+// interactive path): a plain relay resolves locally but the server drops
+// it silently — nothing renders, no error (observed live). Replies are
+// listResponseMessage, serialized to button ids via selectedRowId.
 export async function sendLegacyList(sock: WASocket, jid: string, o: LegacyListContent) {
   const listMessage = proto.Message.ListMessage.create({
+    ...(o.title ? { title: o.title } : {}),
     description: o.text,
     buttonText: o.buttonText,
     listType: proto.Message.ListMessage.ListType.SINGLE_SELECT,
@@ -152,7 +153,7 @@ export async function sendLegacyList(sock: WASocket, jid: string, o: LegacyListC
     })),
   })
   const msg = generateWAMessageFromContent(jid, { listMessage }, { userJid: sock.user!.id })
-  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id! })
+  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id!, additionalNodes: bizNodes() })
   return msg
 }
 

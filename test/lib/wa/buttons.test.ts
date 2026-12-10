@@ -14,9 +14,11 @@ test('sendLegacyList relays a legacy listMessage with rows + cancel', async () =
 
   const msg = await sendLegacyList(sock, '123@g.us', {
     text: 'hasil cari\n1. One\n2. Two',
+    title: '🎵 Hasil pencarian',
     buttonText: '🎵 Pilih lagu',
     footer: '3 menit aja ya',
     sections: [{
+      title: '🎵 Pilih lagu',
       rows: [
         { title: '1. One', id: 'play:1' },
         { title: '2. Two', description: 'full title here', id: 'play:2' },
@@ -28,7 +30,12 @@ test('sendLegacyList relays a legacy listMessage with rows + cancel', async () =
   assert.equal(calls.length, 1)
   assert.equal(calls[0].jid, '123@g.us')
   assert.equal(calls[0].opts.messageId, msg.key.id)
+  // plain relay drops silently; legacy must carry the biz additionalNodes
+  assert.equal(calls[0].opts.additionalNodes[0].tag, 'biz')
+  assert.equal(calls[0].opts.additionalNodes[0].attrs.actual_actors, '2')
   const lm = (calls[0].message.listMessage ?? {}) as any
+  assert.equal(lm.title, '🎵 Hasil pencarian')
+  assert.equal(lm.sections[0].title, '🎵 Pilih lagu')
   assert.equal(lm.buttonText, '🎵 Pilih lagu')
   assert.equal(lm.description, 'hasil cari\n1. One\n2. Two')
   assert.equal(lm.footerText, '3 menit aja ya')

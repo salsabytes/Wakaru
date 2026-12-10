@@ -218,16 +218,16 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
   clearStalePlayNotice(ctx.chat, ctx.sender)
   pending.set(`${ctx.chat}:${ctx.sender}`, { results, at: Date.now() })
   const numbered = results.map((r, i) => `${i + 1}. ${r.title.slice(0, 60)}`).join('\n')
-  // Interactive list (single_select via relay + biz attrs). Legacy
-  // listMessage gets silently dropped (no error, nothing renders) from
-  // personal accounts on current clients, so don't use sendLegacyList here.
-  // Taps return as button ids (play:N); the numbered body text remains as
-  // a fallback for clients that can't open the list sheet.
-  await ctx.sendList({
+  // Legacy list via biz-tagged relay: a plain relay resolves locally but
+  // drops silently (observed live). Taps return as button ids (play:N);
+  // the numbered body text stays as a universal fallback.
+  await ctx.sendLegacyList({
     text: `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
-    title: '🎵 Pilih lagu',
+    title: '🎵 Hasil pencarian',
+    buttonText: '🎵 Pilih lagu',
     footer: await tx('listFooter'),
     sections: [{
+      title: '🎵 Pilih lagu',
       rows: [
         ...results.map((r, i) => ({
           title: `${i + 1}. ${r.title}`.slice(0, 24),
