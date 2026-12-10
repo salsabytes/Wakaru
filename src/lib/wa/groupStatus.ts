@@ -29,10 +29,6 @@ export interface GroupStatusInput {
   // only meaningful for text-only statuses
   backgroundColor?: string
   font?: number
-  // JID shown in the clients' "Added by …" line. Unverified on a live client:
-  // the proto slot exists (StatusAttribution.groupStatus.authorJid), but WA may
-  // ignore it and fall back to the sending account.
-  authorJid?: string
 }
 
 /** Status message ids use their own 3EB0 + 16 random bytes convention. */
@@ -43,22 +39,11 @@ export const generateGroupStatusId = (): string =>
 const argb = (hex: string): number => parseInt(`FF${hex.replace('#', '').padStart(6, '0')}`, 16)
 
 /** Flags the top-level content node as a group status (the raw send shape). */
-export const markGroupStatus = (inner: proto.IMessage, authorJid?: string): proto.IMessage => {
+export const markGroupStatus = (inner: proto.IMessage): proto.IMessage => {
   const key = getContentType(inner)
   if (!key) throw new Error('groupStatus: empty message content')
   const body = inner[key] as { contextInfo?: proto.IContextInfo } & Record<string, unknown>
-  body.contextInfo = {
-    ...(body.contextInfo ?? {}),
-    isGroupStatus: true,
-    // which name the viewer puts next to "Added by …"
-    ...(authorJid
-      ? {
-          statusAttributions: [
-            { type: proto.StatusAttribution.Type.GROUP_STATUS, groupStatus: { authorJid } },
-          ],
-        }
-      : {}),
-  }
+  body.contextInfo = { ...(body.contextInfo ?? {}), isGroupStatus: true }
   return inner
 }
 
@@ -110,7 +95,7 @@ const buildInner = async (sock: WASocket, input: GroupStatusInput): Promise<prot
 
 /** Publishes a 24h status to a specific group. Throws on failure. */
 export const sendGroupStatus = async (sock: WASocket, chat: string, input: GroupStatusInput): Promise<string> => {
-  const content = markGroupStatus(await buildInner(sock, input), input.authorJid)
+  const content = markGroupStatus(await buildInner(sock, input))
   const msg = generateWAMessageFromContent(chat, content, {
     userJid: sock.user?.id ?? '',
     messageId: generateGroupStatusId(),
