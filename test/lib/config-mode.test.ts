@@ -20,15 +20,12 @@ test('public and all serve everyone', () => {
   assert.equal(modeAllows('all', { fromMe: false, owner: false }), true)
 })
 
-// self = "commands only". A message the bot itself sent must never wake the AI
-// fallback in any mode (that is the self-answer loop); private covers only who
-// may talk, not what gets answered.
-test('implicit AI replies: off for self mode and for the bot’s own messages', () => {
-  assert.equal(modeAllowsImplicit('self', false), false)
-  assert.equal(modeAllowsImplicit('self', true), false)
-  assert.equal(modeAllowsImplicit('all', true), false)
-  assert.equal(modeAllowsImplicit('all', false), true)
-  assert.equal(modeAllowsImplicit('public', true), false)
-  assert.equal(modeAllowsImplicit('public', false), true)
-  assert.equal(modeAllowsImplicit('private', false), true)
+// self = "commands only": no implicit AI. Every other mode keeps it, including
+// reply-to-bot from a linked device (those arrive as fromMe in the notify path;
+// the bot's own echoed sends are dropped earlier in the append path).
+test('implicit AI replies are off only in self mode', () => {
+  assert.equal(modeAllowsImplicit('self'), false)
+  assert.equal(modeAllowsImplicit('all'), true)
+  assert.equal(modeAllowsImplicit('public'), true)
+  assert.equal(modeAllowsImplicit('private'), true)
 })

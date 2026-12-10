@@ -121,7 +121,9 @@ export async function handleMessagesUpsert(upsert: BaileysEventMap['messages.ups
           m.fromMe = false
         }
       }
-      if (m.fromMe && !isOwner(m.sender) && botMode() !== 'self' && botMode() !== 'all') continue
+      // Own sends echo back through this branch (emitOwnEvents). Never treat
+      // them as taps or implicit AI input, or the bot answers its own replies.
+      if (m.fromMe) continue
       if (await checkAntilink(msg, m, m.chat)) continue
       if (!m.button) continue
       logger.info(`ðŸ”˜ ${m.chat} [append]: ${m.button.text || m.button.id}`)
@@ -173,7 +175,7 @@ const aiFallback = async (m: SerializedMessage, sender: string, text: string): P
   // Implicit AI replies never fire on the bot's own messages (self-chat, or its
   // own group replies) — that is what made it answer itself in a loop. self
   // mode is silent altogether; an explicit `.ai …` still works in every mode.
-  if (!modeAllowsImplicit(botMode(), m.fromMe)) return { cmd: undefined, queryText: text.trim(), args: [] }
+  if (!modeAllowsImplicit(botMode())) return { cmd: undefined, queryText: text.trim(), args: [] }
   const isReplyToBot =
     !!m.quoted?.sender &&
     !!waka.user?.id &&
