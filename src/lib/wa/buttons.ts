@@ -126,19 +126,17 @@ export async function sendCarousel(sock: WASocket, jid: string, c: CarouselConte
 
 export interface LegacyListContent {
   text: string
-  title?: string
   buttonText: string
   footer?: string
   sections: { title?: string; rows: { title: string; description?: string; id: string }[] }[]
 }
 
-// Legacy listMessage via biz-tagged relay (same additionalNodes as the
-// interactive path): a plain relay resolves locally but the server drops
-// it silently — nothing renders, no error (observed live). Replies are
-// listResponseMessage, serialized to button ids via selectedRowId.
+// Legacy listMessage (not native_flow single_select): renders and taps on
+// multi-device companions (Web/Desktop) where native_flow buttons often
+// don't. Replies arrive as listResponseMessage, which the serializer maps
+// to the same button ids (singleSelectReply.selectedRowId).
 export async function sendLegacyList(sock: WASocket, jid: string, o: LegacyListContent) {
   const listMessage = proto.Message.ListMessage.create({
-    ...(o.title ? { title: o.title } : {}),
     description: o.text,
     buttonText: o.buttonText,
     listType: proto.Message.ListMessage.ListType.SINGLE_SELECT,
@@ -153,7 +151,7 @@ export async function sendLegacyList(sock: WASocket, jid: string, o: LegacyListC
     })),
   })
   const msg = generateWAMessageFromContent(jid, { listMessage }, { userJid: sock.user!.id })
-  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id!, additionalNodes: bizNodes() })
+  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id! })
   return msg
 }
 

@@ -7,6 +7,7 @@ import { tx } from './lang.ts'
 import { logger } from './logger.ts'
 import { getSock } from '../socket.ts'
 import { makeSender, type Sender } from './wa/sender.ts'
+import { sendLegacyList } from './wa/buttons.ts'
 import type { SerializedMessage } from './wa/serialize.ts'
 
 export interface PendingPlay {
@@ -218,22 +219,18 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
   clearStalePlayNotice(ctx.chat, ctx.sender)
   pending.set(`${ctx.chat}:${ctx.sender}`, { results, at: Date.now() })
   const numbered = results.map((r, i) => `${i + 1}. ${r.title.slice(0, 60)}`).join('\n')
-  // Legacy list via biz-tagged relay: a plain relay resolves locally but
-  // drops silently (observed live). Taps return as button ids (play:N);
-  // the numbered body text stays as a universal fallback.
-  await ctx.sendLegacyList({
+  // Legacy list (not buttons): companion devices (Web/Desktop/multi-device)
+  // render and tap it where native_flow buttons often fail. Replies return
+  // as button ids (play:N), so picking below is unchanged; the numbered
+  // text stays in the body so number replies keep working too.
+  // Row titles cap at 24 chars (WhatsApp legacy list limit).
+  await sendLegacyList(ctx.sock, ctx.chat, {
     text: `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
-    title: '🎵 Hasil pencarian',
     buttonText: '🎵 Pilih lagu',
     footer: await tx('listFooter'),
     sections: [{
-      title: '🎵 Pilih lagu',
       rows: [
-        ...results.map((r, i) => ({
-          title: `${i + 1}. ${r.title}`.slice(0, 24),
-          ...(r.title.length > 24 ? { description: r.title.slice(0, 72) } : {}),
-          id: `play:${i + 1}`,
-        })),
+        ...results.map((r, i) => ({ title: `${i + 1}. ${r.title}`.slice(0, 24), id: `play:${i + 1}` })),
         { title: '❌ Batal', id: 'play:cancel' },
       ],
     }],
