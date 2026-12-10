@@ -124,6 +124,37 @@ export async function sendCarousel(sock: WASocket, jid: string, c: CarouselConte
   return relayInteractive(sock, jid, interactiveMessage)
 }
 
+export interface LegacyListContent {
+  text: string
+  buttonText: string
+  footer?: string
+  sections: { title?: string; rows: { title: string; description?: string; id: string }[] }[]
+}
+
+// Legacy listMessage (not native_flow single_select): renders and taps on
+// multi-device companions (Web/Desktop) where native_flow buttons often
+// don't. Replies arrive as listResponseMessage, which the serializer maps
+// to the same button ids (singleSelectReply.selectedRowId).
+export async function sendLegacyList(sock: WASocket, jid: string, o: LegacyListContent) {
+  const listMessage = proto.Message.ListMessage.create({
+    description: o.text,
+    buttonText: o.buttonText,
+    listType: proto.Message.ListMessage.ListType.SINGLE_SELECT,
+    ...(o.footer ? { footerText: o.footer } : {}),
+    sections: o.sections.map((s) => ({
+      ...(s.title ? { title: s.title } : {}),
+      rows: s.rows.map((r) => ({
+        title: r.title,
+        ...(r.description ? { description: r.description } : {}),
+        rowId: r.id,
+      })),
+    })),
+  })
+  const msg = generateWAMessageFromContent(jid, { listMessage }, { userJid: sock.user!.id })
+  await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id! })
+  return msg
+}
+
 export async function sendList(sock: WASocket, jid: string, o: ListContent) {
   const interactiveMessage = proto.Message.InteractiveMessage.create({
     body: { text: o.text },
