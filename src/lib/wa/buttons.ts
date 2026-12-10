@@ -131,10 +131,11 @@ export interface LegacyListContent {
   sections: { title?: string; rows: { title: string; description?: string; id: string }[] }[]
 }
 
-// Legacy listMessage (not native_flow single_select): renders and taps on
-// multi-device companions (Web/Desktop) where native_flow buttons often
-// don't. Replies arrive as listResponseMessage, which the serializer maps
-// to the same button ids (singleSelectReply.selectedRowId).
+// Legacy listMessage. Kept for experiments only: current clients/server
+// silently drop it from personal accounts (relay resolves, nothing
+// renders, no error). Prefer sendList (native_flow + biz relay) in real
+// flows. If ever revived: replies are listResponseMessage, serialized to
+// button ids via singleSelectReply.selectedRowId.
 export async function sendLegacyList(sock: WASocket, jid: string, o: LegacyListContent) {
   const listMessage = proto.Message.ListMessage.create({
     description: o.text,

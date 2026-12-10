@@ -218,18 +218,22 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
   clearStalePlayNotice(ctx.chat, ctx.sender)
   pending.set(`${ctx.chat}:${ctx.sender}`, { results, at: Date.now() })
   const numbered = results.map((r, i) => `${i + 1}. ${r.title.slice(0, 60)}`).join('\n')
-  // Legacy list (not buttons): companion devices (Web/Desktop/multi-device)
-  // render and tap it where native_flow buttons often fail. Replies return
-  // as button ids (play:N), so picking below is unchanged; the numbered
-  // text stays in the body so number replies keep working too.
-  // Row titles cap at 24 chars (WhatsApp legacy list limit).
-  await ctx.sendLegacyList({
+  // Interactive list (single_select via relay + biz attrs). Legacy
+  // listMessage gets silently dropped (no error, nothing renders) from
+  // personal accounts on current clients, so don't use sendLegacyList here.
+  // Taps return as button ids (play:N); the numbered body text remains as
+  // a fallback for clients that can't open the list sheet.
+  await ctx.sendList({
     text: `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
-    buttonText: '🎵 Pilih lagu',
+    title: '🎵 Pilih lagu',
     footer: await tx('listFooter'),
     sections: [{
       rows: [
-        ...results.map((r, i) => ({ title: `${i + 1}. ${r.title}`.slice(0, 24), id: `play:${i + 1}` })),
+        ...results.map((r, i) => ({
+          title: `${i + 1}. ${r.title}`.slice(0, 24),
+          ...(r.title.length > 24 ? { description: r.title.slice(0, 72) } : {}),
+          id: `play:${i + 1}`,
+        })),
         { title: '❌ Batal', id: 'play:cancel' },
       ],
     }],
