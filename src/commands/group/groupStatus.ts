@@ -11,17 +11,26 @@ const accepts = (t?: string, mime?: string) => isImage(t) || isVideo(t) || isGif
 
 const MEDIA_MAX = 64 * 1024 * 1024 // sanity guard so a 200 MB file never enters the upload; WA enforces its own cap
 
+// signature shown inside the status so group members see how it was posted
+const CREDIT = 'swgc'
+const withCredit = (text: string, prefix: string): string => {
+  const line = `via ${prefix}${CREDIT}`
+  return text ? `${text}\n\n${line}` : line
+}
+
 export default {
   name: 'groupstatus',
   desc: 'post a 24h status visible only to this group (text/photo/video)',
-  aliases: ['swgc'],
+  aliases: [CREDIT],
   groupOnly: true,
   cooldown: 15,
   run: async (ctx: CommandContext) => {
     // media comes from the caption (send directly) or from the replied message
     const media = accepts(ctx.mtype, ctx.mimetype) ? ctx : ctx.quoted && accepts(ctx.quoted.mtype, ctx.quoted.mimetype) ? ctx.quoted : undefined
-    const text = ctx.text.trim()
-    if (!media && !text) return ctx.reply(await tx('groupStatusUsage', { prefix: ctx.prefix }))
+    const body = ctx.text.trim()
+    // the empty check uses the raw text: the credit line alone is not a status
+    if (!media && !body) return ctx.reply(await tx('groupStatusUsage', { prefix: ctx.prefix }))
+    const text = withCredit(body, ctx.prefix)
 
     await ctx.react('⏳')
     try {
