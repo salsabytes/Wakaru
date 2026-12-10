@@ -48,6 +48,21 @@ test('sendLegacyList relays a legacy listMessage with rows + cancel', async () =
   assert.equal(lm.sections[0].rows[1].description, 'full title here')
 })
 
+test('quick reply tap serializes to a play button pick', () => {
+  const m = serializeMessage({
+    key: { id: 'X2', remoteJid: '123@g.us', participant: '628111@s.whatsapp.net', fromMe: false },
+    pushName: 'Tester',
+    message: {
+      templateButtonReplyMessage: {
+        selectedId: 'play:3',
+        selectedDisplayText: '3. Song',
+      },
+    },
+  } as unknown as WAMessage)
+  assert.equal(m.button?.id, 'play:3')
+  assert.equal(parseButtonPick(m.button?.id ?? '')?.index, 2)
+})
+
 test('legacy list tap serializes to a play button pick', () => {
   const m = serializeMessage({
     key: { id: 'X1', remoteJid: '123@g.us', participant: '628111@s.whatsapp.net', fromMe: false },

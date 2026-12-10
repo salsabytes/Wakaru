@@ -7,7 +7,6 @@ import { tx } from './lang.ts'
 import { logger } from './logger.ts'
 import { getSock } from '../socket.ts'
 import { makeSender, type Sender } from './wa/sender.ts'
-import { sendLegacyList } from './wa/buttons.ts'
 import type { SerializedMessage } from './wa/serialize.ts'
 
 export interface PendingPlay {
@@ -219,20 +218,17 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
   clearStalePlayNotice(ctx.chat, ctx.sender)
   pending.set(`${ctx.chat}:${ctx.sender}`, { results, at: Date.now() })
   const numbered = results.map((r, i) => `${i + 1}. ${r.title.slice(0, 60)}`).join('\n')
-  // Legacy list (not buttons): companion devices (Web/Desktop/multi-device)
-  // render and tap it where native_flow buttons often fail. Replies return
-  // as button ids (play:N), so picking below is unchanged; the numbered
-  // text stays in the body so number replies keep working too.
-  // Row titles cap at 24 chars (WhatsApp legacy list limit).
-  await sendLegacyList(ctx.sock, ctx.chat, {
-    text: `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
-    buttonText: '🎵 Pilih lagu',
-    footer: await tx('listFooter'),
-    sections: [{
-      rows: [
-        ...results.map((r, i) => ({ title: `${i + 1}. ${r.title}`.slice(0, 24), id: `play:${i + 1}` })),
-        { title: '❌ Batal', id: 'play:cancel' },
-      ],
-    }],
-  })
+  // Native flow quick replies: WhatsApp renders them on Web/Desktop *and*
+  // phones (up to 10), unlike single_select ("open on phone") or a legacy
+  // list (server-dropped for personal accounts). The numbered results stay
+  // in the body, so replying with a number also works. Taps come back as
+  // templateButtonReplyMessage -> m.button.id = play:N.
+  await ctx.sendButtons(
+    [
+      ...results.slice(0, 9).map((r, i) => ({ id: `play:${i + 1}`, text: `${i + 1}. ${r.title}`.slice(0, 24) })),
+      { id: 'play:cancel', text: '❌ Batal' },
+    ],
+    `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
+    await tx('listFooter'),
+  )
 }
