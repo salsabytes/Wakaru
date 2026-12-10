@@ -217,18 +217,18 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
   prunePending()
   clearStalePlayNotice(ctx.chat, ctx.sender)
   pending.set(`${ctx.chat}:${ctx.sender}`, { results, at: Date.now() })
-  const numbered = results.map((r, i) => `${i + 1}. ${r.title.slice(0, 60)}`).join('\n')
-  // Native flow quick replies: WhatsApp renders them on Web/Desktop *and*
-  // phones (up to 10), unlike single_select ("open on phone") or a legacy
-  // list (server-dropped for personal accounts). The numbered results stay
-  // in the body, so replying with a number also works. Taps come back as
-  // templateButtonReplyMessage -> m.button.id = play:N.
-  await ctx.sendButtons(
-    [
-      ...results.slice(0, 9).map((r, i) => ({ id: `play:${i + 1}`, text: `${i + 1}. ${r.title}`.slice(0, 24) })),
-      { id: 'play:cancel', text: '❌ Batal' },
-    ],
-    `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
-    await tx('listFooter'),
-  )
+  // Native flow single_select: the "button list" that opens a pick sheet.
+  // This is the shape that worked before the legacy-list detour. Row numbers
+  // sit in the header; replying "2" / "2 mp4" still works as a fallback.
+  await ctx.sendList({
+    text: await tx('resultList', { query: query.slice(0, 80) }),
+    title: await tx('listTitle'),
+    footer: await tx('listFooter'),
+    sections: [{
+      rows: [
+        ...results.map((r, i) => ({ header: String(i + 1), title: r.title.slice(0, 60), id: `play:${i + 1}` })),
+        { title: '❌ Batal', id: 'play:cancel' },
+      ],
+    }],
+  })
 }
