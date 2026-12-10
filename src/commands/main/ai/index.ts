@@ -866,7 +866,10 @@ export default {
       ]
       setAiBusy(true)
       try {
-        const ex = await runExchange(msgs, ctx, repoEnabled || decision.intent === 'research', repo, {
+        // Plain chat needs no "sebentar ya~ / udah beres" progress bubble; it
+        // never runs tools. Only show progress once a repo/research task might.
+        const showProcess = decision.intent === 'research' || (repoEnabled && decision.intent !== 'chat')
+        const ex = await runExchange(msgs, ctx, showProcess, repo, {
           canWrite,
           intent: decision,
           onToolLog: (entry) => { toolLog.push(entry) },
