@@ -198,3 +198,12 @@ export const cfg = (key: string, fallback: string): string => {
   const v = cfgCache?.[key]
   return typeof v === 'string' && v.length > 0 ? v : fallback
 }
+
+// Bot names that trigger AI when mentioned (comma-separated).
+export const botNames = (): string[] => {
+  const list = cfg('botName', 'wakaru')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+  return list.length ? [...new Set(list)] : ['wakaru']
+}

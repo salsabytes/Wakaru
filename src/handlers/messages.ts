@@ -7,7 +7,7 @@ import { makeSender, type Sender } from '../lib/wa/sender.ts'
 import { withSlot, cooldownLeft } from '../lib/queue.ts'
 import { logger } from '../lib/logger.ts'
 import { tx } from '../lib/lang.ts'
-import { OWNERS, botBare, botMode, isOwner, modeAllows, modeAllowsImplicit, botPrefixes, prefixBody, usedPrefix } from '../lib/config.ts'
+import { OWNERS, botBare, botMode, botNames, isOwner, modeAllows, modeAllowsImplicit, botPrefixes, prefixBody, usedPrefix } from '../lib/config.ts'
 import { aiHasHistory } from '../lib/ai/aiHistory.ts'
 import { rememberAiMedia } from '../lib/ai/aiMediaMemory.ts'
 import { pendingPlay, handlePlayPick, parsePick } from '../lib/play.ts'
@@ -171,24 +171,31 @@ type Parsed = { cmd: Awaited<ReturnType<typeof getCommand>>; queryText: string; 
 const BARE_WINDOW_MS = 60_000
 const bareSeen = new Map<string, number>()
 
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Match whole bot names only ("wakaru" yes, "wakaruin" no).
+const mentionsBotName = (text: string): boolean => {
+  const t = text.toLowerCase()
+  return botNames().some((n) => !!n && new RegExp(`(^|[^a-z0-9_])${escapeRegExp(n)}([^a-z0-9_]|$)`, 'i').test(t))
+}
+
 const aiFallback = async (m: SerializedMessage, sender: string, text: string): Promise<Parsed> => {
-  // Implicit AI replies never fire on the bot's own messages (self-chat, or its
-  // own group replies) — that is what made it answer itself in a loop. self
-  // mode is silent altogether; an explicit `.ai …` still works in every mode.
+  // Self mode: no implicit AI replies (explicit `.ai ...` still works).
   if (!modeAllowsImplicit(botMode())) return { cmd: undefined, queryText: text.trim(), args: [] }
   const isReplyToBot =
     !!m.quoted?.sender &&
     !!waka.user?.id &&
     m.quoted.sender.split(':')[0].split('@')[0] === waka.user.id.split(':')[0].split('@')[0]
   const isLink = /(?:https?:\/\/|www\.)/i.test(text)
-  // A caption on a document ("baca ini") is meant for the AI even without a prefix.
+  // Document captions (e.g. "summarize this") should reach the AI.
   const hasDoc = m.mtype === 'documentMessage'
+  const calledByName = mentionsBotName(text)
   const queryText = text.trim()
   const hasPendingPlay = !!pendingPlay(m.chat, sender)
   if (hasPendingPlay && (isReplyToBot || !!parsePick(queryText) || /^(batal|cancel|gajadi|gak jadi|nggak jadi)$/i.test(queryText))) {
     return { cmd: undefined, queryText, args: [] }
   }
-  if (!isReplyToBot && !hasDoc && !(isLink && aiHasHistory(`${m.chat}:${sender}`))) return { cmd: undefined, queryText, args: [] }
+  if (!isReplyToBot && !hasDoc && !calledByName && !(isLink && aiHasHistory(`${m.chat}:${sender}`))) return { cmd: undefined, queryText, args: [] }
   if (!queryText) return { cmd: undefined, queryText, args: [] }
   return { cmd: await getCommand('ai'), queryText, args: queryText.split(/\s+/) }
 }
