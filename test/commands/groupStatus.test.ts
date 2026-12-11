@@ -45,6 +45,11 @@ const ctxOf = (over: Partial<CommandContext> & { reply?: (t: string) => Promise<
 // These cases go through the real relay path with a stub socket and assert what
 // the relay received — sendGroupStatus is imported directly, so a monkeypatch on
 // the module object would not reach the binding the command already holds.
+//
+// The envelope is built by the socket's `patchMessageBeforeSending` hook (the
+// wrap has to happen after relayMessage() reads the media type off the raw
+// message), so the stub runs the same hook before recording. Without it the
+// command test would only ever see the marked-but-unwrapped content.
 
 const stubSock = () => {
   const seen: { jid: string; content: any; opts: any }[] = []
@@ -52,7 +57,7 @@ const stubSock = () => {
     user: { id: '628111111111:1@s.whatsapp.net' },
     waUploadToServer: async () => ({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '/x' }),
     relayMessage: async (jid: string, content: any, opts: any) => {
-      seen.push({ jid, content, opts })
+      seen.push({ jid, content: gs.wrapGroupStatus(content), opts })
       return opts.messageId
     },
   } as unknown as WASocket
