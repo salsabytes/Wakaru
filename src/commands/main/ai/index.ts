@@ -17,7 +17,7 @@ import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, get
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
 import { parseRuns, runTool } from './tools.ts'
-import { checkLabel, extractChecks, runChecks } from './checks.ts'
+import { autoChecks, checkLabel, extractChecks, runChecks } from './checks.ts'
 
 const MAX_ROUNDS = AI_FREE ? 6 : 4
 const MAX_AI_FILES = 4
@@ -399,9 +399,10 @@ const runExchange = async (
   let previewText = ''
   let liveStatus = ''
   let liveTail = ''
+  let autoChecked = false
   const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
   const composePreview = (full: string): string => {
-    const body = full.length > 1400 ? `�${full.slice(-1400)}` : full
+    const body = full.length > 1400 ? `…${full.slice(-1400)}` : full
     return [title, ...lines, '', body.trim()].join('\n')
   }
   const queuePreview = (full: string): void => {
@@ -669,8 +670,17 @@ const runExchange = async (
 
     const parsed = extractChecks(reply)
     const clean = parsed.checks.length ? parsed.clean : reply
-    // Only run explicit check blocks; no auto sandbox (it can hang/slow the live flow).
-    const checks = parsed.checks.length ? parsed.checks : []
+    // Use explicit check blocks. If none, auto-check JS/HTML fences once.
+    let checks = parsed.checks.length ? parsed.checks : []
+    let auto = false
+    if (!checks.length && !autoChecked) {
+      const guessed = autoChecks(clean)
+      if (guessed.length) {
+        checks = guessed
+        auto = true
+        autoChecked = true
+      }
+    }
     if (checks.length) {
       await ensure()
       await show(await tx('aiThinking'))
@@ -685,6 +695,9 @@ const runExchange = async (
           content:
             `code check results:\n${checked.map((r) => r.text).join('\n')}\n\n` +
             'Fix the real error and send the final version. ' +
+            (auto
+              ? 'Auto sandbox check failed (syntax or WhatsApp HTML-card rules). Make JS actually run: no localStorage/alert/fetch/external CDN, keep state in plain JS vars, add touch/click controls. '
+              : '') +
             'Check blocks are invisible to the user - always include the final working code in your reply.',
         })
         continue
