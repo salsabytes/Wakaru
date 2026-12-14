@@ -222,6 +222,8 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     '',
     ...COMMON_FORMAT,
     '',
+    ...BUILD_RULES,
+    '',
     repoBlock,
     '',
     'BOT COMMANDS (use @run:<command> <args> only when needed):',

@@ -1073,6 +1073,7 @@ export default {
     }
 
     const sendBody = async (text: string) => {
+      // Parse raw text so fenced code/HTML stays intact (waText would mangle it).
       const parts = parseRich(text)
       if (hasRich(parts)) {
         try {
@@ -1085,7 +1086,7 @@ export default {
           return
         }
       }
-      await ctx.reply(text)
+      await ctx.reply(waText(text))
     }
 
     if (searchMode && limitedImages.length) {
@@ -1209,7 +1210,9 @@ export default {
       }
     }
     if (!waSafe.trim()) return
-    const parts = parseRich(waSafe)
+    // Parse raw text so fenced code/HTML stays intact.
+    const raw = imageResultMode ? waSafe : finalText
+    const parts = parseRich(raw)
     if (hasRich(parts)) {
       try {
         await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' })
@@ -1222,6 +1225,6 @@ export default {
         return
       }
     }
-    await ctx.reply(waSafe)
+    await ctx.reply(waText(raw))
   },
 }
