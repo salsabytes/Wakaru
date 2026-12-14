@@ -2,18 +2,76 @@
 import { getContentType, normalizeMessageContent } from 'baileys'
 import { readJson, register, saveJson } from '../disk.ts'
 
-// --- Per-user memory (summary + facts) ---
-// Key: `${chat}:${sender}` same as AI history scope.
+// Per-user memory + compaction.
+// Key: `${chat}:${sender}` (same as AI history).
 
 const SUMMARY_MAX = 600
 const FACTS_MAX = 10
 const FACT_MAX = 160
+const TEXT_MAX = 220
+const LIST_MAX = 6
 
 export const MEMORY_MAX_KEYS = 2000
 
-type Mem = { summary: string; facts: string[]; updatedAt: number }
+type Mem = {
+  // Compaction (structured handoff).
+  objective: string
+  details: string[]      // durable facts/preferences
+  workState: string
+  completed: string[]
+  active: string
+  blocked: string
+  nextMove: string
+  relevantFiles: string[]
+  // Legacy aliases kept for compat.
+  summary: string
+  facts: string[]
+  updatedAt: number
+}
 
 const mem = new Map<string, Mem>()
+
+const trim = (s: string, max: number): string => {
+  const t = String(s || '').replace(/\s+/g, ' ').trim()
+  return t.length > max ? t.slice(0, max - 1).trimEnd() + '.' : t
+}
+
+const normFact = (s: string): string => trim(s.replace(/^[-*\d.\s]+/, ''), FACT_MAX)
+const normList = (v: unknown, max = LIST_MAX): string[] =>
+  Array.isArray(v) ? v.map((x) => trim(String(x).replace(/^[-*\d.\s]+/, ''), TEXT_MAX)).filter(Boolean).slice(-max) : []
+
+const empty = (updatedAt = 0): Mem => ({
+  objective: '',
+  details: [],
+  workState: '',
+  completed: [],
+  active: '',
+  blocked: '',
+  nextMove: '',
+  relevantFiles: [],
+  summary: '',
+  facts: [],
+  updatedAt,
+})
+
+const normalize = (v: any): Mem => {
+  const m = empty(Number(v?.updatedAt) || Date.now())
+  if (!v || typeof v !== 'object') return m
+  const details = normList(v.details ?? v.facts, FACTS_MAX)
+  const summary = trim(typeof v.summary === 'string' ? v.summary : '', SUMMARY_MAX)
+  m.objective = trim(v.objective || '', TEXT_MAX)
+  m.details = details
+  m.workState = trim(v.workState || '', TEXT_MAX)
+  m.completed = normList(v.completed)
+  m.active = trim(v.active || '', TEXT_MAX)
+  m.blocked = trim(v.blocked || '', TEXT_MAX)
+  m.nextMove = trim(v.nextMove || '', TEXT_MAX)
+  m.relevantFiles = normList(v.relevantFiles, 8)
+  // Legacy views.
+  m.facts = details
+  m.summary = summary || m.objective || m.workState
+  return m
+}
 
 const pruneOldest = (): void => {
   while (mem.size > MEMORY_MAX_KEYS) {
@@ -30,51 +88,45 @@ const pruneOldest = (): void => {
   }
 }
 
-const trim = (s: string, max: number): string => {
-  const t = String(s || '').replace(/\s+/g, ' ').trim()
-  return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t
+const store = (key: string, m: Mem): void => {
+  m.updatedAt = Date.now()
+  m.facts = m.details
+  m.summary = trim(m.summary || m.objective || m.workState, SUMMARY_MAX)
+  mem.set(key, m)
+  pruneOldest()
+  saveJson('ai-memory.json')
 }
 
-const normFact = (s: string): string => trim(s.replace(/^[-*•\d.\s]+/, ''), FACT_MAX)
-
 const load = (): void => {
-  const raw = readJson<Record<string, Mem>>('ai-memory.json', {})
-  for (const [k, v] of Object.entries(raw)) {
-    if (!v || typeof v !== 'object') continue
-    const summary = typeof v.summary === 'string' ? trim(v.summary, SUMMARY_MAX) : ''
-    const facts = Array.isArray(v.facts)
-      ? v.facts.map((f) => normFact(String(f))).filter(Boolean).slice(-FACTS_MAX)
-      : []
-    mem.set(k, { summary, facts, updatedAt: Number(v.updatedAt) || Date.now() })
-  }
+  const raw = readJson<Record<string, any>>('ai-memory.json', {})
+  for (const [k, v] of Object.entries(raw)) mem.set(k, normalize(v))
   pruneOldest()
 }
 
 load()
 register('ai-memory.json', () => Object.fromEntries(mem.entries()))
 
-export const getMemory = (key: string): Mem => mem.get(key) ?? { summary: '', facts: [], updatedAt: 0 }
+export const getMemory = (key: string): Mem => mem.get(key) ?? empty()
 
 export function addFacts(key: string, facts: string[]): void {
-  const cur = getMemory(key)
-  const set = new Set(cur.facts.map((f) => f.toLowerCase()))
-  const nextFacts = [...cur.facts]
+  const cur = { ...getMemory(key), details: [...getMemory(key).details] }
+  const set = new Set(cur.details.map((f) => f.toLowerCase()))
   for (const f of facts.map(normFact).filter(Boolean)) {
     const k = f.toLowerCase()
     if (set.has(k)) continue
     set.add(k)
-    nextFacts.push(f)
+    cur.details.push(f)
   }
-  mem.set(key, { summary: cur.summary, facts: nextFacts.slice(-FACTS_MAX), updatedAt: Date.now() })
-  pruneOldest()
-  saveJson('ai-memory.json')
+  cur.details = cur.details.slice(-FACTS_MAX)
+  store(key, cur)
 }
 
 export function setSummary(key: string, summary: string): void {
-  const cur = getMemory(key)
-  mem.set(key, { summary: trim(summary, SUMMARY_MAX), facts: cur.facts, updatedAt: Date.now() })
-  pruneOldest()
-  saveJson('ai-memory.json')
+  const cur = { ...getMemory(key) }
+  cur.summary = trim(summary, SUMMARY_MAX)
+  // Keep objective in sync when there is no structured objective yet.
+  if (!cur.objective) cur.objective = trim(summary, TEXT_MAX)
+  store(key, cur)
 }
 
 export function clearMemory(key: string): void {
@@ -82,28 +134,39 @@ export function clearMemory(key: string): void {
   saveJson('ai-memory.json')
 }
 
-// Render memory for the system prompt (small & safe)
+// Compact, structured handoff for the system prompt.
 export function formatMemory(key: string): string {
   const m = getMemory(key)
-  if (!m.summary && !m.facts.length) return ''
-  const lines: string[] = []
-  if (m.summary) lines.push(`summary: ${m.summary}`)
-  if (m.facts.length) lines.push(`facts:\n${m.facts.map((f) => `- ${f}`).join('\n')}`)
+  const has = m.objective || m.details.length || m.workState || m.completed.length || m.active || m.blocked || m.nextMove || m.relevantFiles.length || m.summary
+  if (!has) return ''
+  const lines: string[] = ['[compaction]']
+  const push = (label: string, value: string) => { if (value) lines.push(`${label}: ${value}`) }
+  const pushList = (label: string, items: string[]) => {
+    if (!items.length) return
+    lines.push(`${label}:`)
+    for (const it of items.slice(-6)) lines.push(`- ${it}`)
+  }
+  push('objective', m.objective || m.summary)
+  pushList('important details', m.details)
+  push('work state', m.workState)
+  pushList('completed', m.completed)
+  push('active', m.active)
+  push('blocked', m.blocked)
+  push('next move', m.nextMove)
+  pushList('relevant files', m.relevantFiles)
   return lines.join('\n')
 }
 
-// --- Explicit remember/forget intents (natural language, id/en) ---
+// Natural language remember/forget.
 export function handleMemoryIntent(key: string, text: string): 'remembered' | 'forgot' | null {
   const t = String(text || '').trim()
   if (!t) return null
 
-  // forget/clear
   if (/\b(lupa(?:kan)?\s+(semua\s+)?(ingatan|memori)|hapus\s+(semua\s+)?(ingatan|memori)|clear\s+(my\s+)?memory|forget\s+(everything|all|my\s+memory))\b/i.test(t)) {
     clearMemory(key)
     return 'forgot'
   }
 
-  // remember that...
   const m = t.match(/^(?:tolong\s+)?(?:ingat(?:kan)?(?:\s+(?:ya|dong))?(?:\s+bahwa)?|remember(?:\s+that)?)\s*[:,-]?\s+(.+)$/i)
   if (m?.[1]) {
     const fact = normFact(m[1])
@@ -118,7 +181,7 @@ export function handleMemoryIntent(key: string, text: string): 'remembered' | 'f
 // --- Helpers for richer chat context (used by prompt) ---
 const clip = (s: string, n: number): string => {
   const t = String(s || '').replace(/\s+/g, ' ').trim()
-  return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t
+  return t.length > n ? t.slice(0, n - 1).trimEnd() + '.' : t
 }
 
 const msgBody = (msg: WAMessage): [string, any] => {
@@ -136,7 +199,7 @@ const typeLabel = (mtype: string): string => {
   return map[mtype] || (mtype ? mtype.replace(/Message$/, '') : 'message')
 }
 
-// Short, text-only description of a stored message for AI context
+// Short, text-only description of a stored message for AI context.
 export function describeMessage(msg: WAMessage, max = 180): string {
   const [mtype, c] = msgBody(msg)
   const text = clip(String(c?.text || c?.caption || msg.message?.conversation || ''), max)
@@ -146,25 +209,30 @@ export function describeMessage(msg: WAMessage, max = 180): string {
   if (text) return `[${label}${name}] ${text}`
   return `[${label}${name}]`
 }
+
 import type { ChatMsg } from './llm.ts'
 
-// --- Async memory refresh (non-blocking, best-effort) ---
-// After chats, ask the LLM to produce a short summary + durable facts.
-// Runs in background so replies stay fast; throttled to avoid extra cost.
-
+// Async compaction refresh (best-effort, throttled).
 let refreshing = false
 let lastRefreshAt = 0
-const REFRESH_EVERY_MS = 3 * 60 * 1000 // min gap between refresh runs
+const REFRESH_EVERY_MS = 3 * 60 * 1000
 
-const tryParse = (text: string): { summary?: string; facts?: string[] } | null => {
-  // Try to extract a JSON object from the model reply
-  const m = text.match(/\{[\s\S]*\}/)
+const tryParse = (text: string): any => {
+  const m = String(text || '').match(/\{[\s\S]*\}/)
   if (!m) return null
-  try {
-    return JSON.parse(m[0])
-  } catch {
-    return null
+  try { return JSON.parse(m[0]) } catch { return null }
+}
+
+const mergeList = (prev: string[], next: unknown, max: number): string[] => {
+  const out = [...prev]
+  const seen = new Set(out.map((x) => x.toLowerCase()))
+  for (const item of normList(next, max)) {
+    const k = item.toLowerCase()
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push(item)
   }
+  return out.slice(-max)
 }
 
 export function scheduleMemoryRefresh(
@@ -173,31 +241,61 @@ export function scheduleMemoryRefresh(
   ask: (msgs: ChatMsg[]) => Promise<string | { text: string }>,
 ): void {
   const now = Date.now()
-  // Skip if busy, too soon, or not enough history to summarize
   if (refreshing || now - lastRefreshAt < REFRESH_EVERY_MS || history.length < 6) return
   refreshing = true
   lastRefreshAt = now
 
   void (async () => {
     try {
-      const recent = history.slice(-12).map((m) => `${m.role}: ${String(m.content || '').slice(0, 400)}`).join('\n')
+      const cur = getMemory(key)
+      const recent = history.slice(-14).map((m) => `${m.role}: ${String(m.content || '').slice(0, 500)}`).join('\n')
       const prompt: ChatMsg[] = [
         {
           role: 'system',
-          content:
-            'Extract durable memory about the USER from this chat. Return ONLY JSON: {"summary":"1-2 short sentences","facts":["short fact",...]}. ' +
-            'Facts must be stable/useful (preferences, name, goals). No secrets, no one-off requests. Keep summary < 300 chars, max 5 facts.',
+          content: [
+            'Build a compact handoff summary for the next AI turn. Return ONLY JSON with this shape:',
+            '{"objective":"","important_details":[],"work_state":"","completed":[],"active":"","blocked":"","next_move":"","relevant_files":[]}',
+            'Rules: keep it factual and short; no secrets; no guessing; prefer durable info and current task state; max 6 items per list; keep each string under 180 chars.',
+            'Use the previous compaction as base and update it from the recent chat.',
+          ].join(' '),
         },
-        { role: 'user', content: recent },
+        {
+          role: 'user',
+          content: [
+            `previous_compaction: ${JSON.stringify({
+              objective: cur.objective || cur.summary,
+              important_details: cur.details,
+              work_state: cur.workState,
+              completed: cur.completed,
+              active: cur.active,
+              blocked: cur.blocked,
+              next_move: cur.nextMove,
+              relevant_files: cur.relevantFiles,
+            })}`,
+            'recent_chat:',
+            recent,
+          ].join('\n\n'),
+        },
       ]
       const out = await ask(prompt)
       const text = typeof out === 'string' ? out : out?.text || ''
       const data = tryParse(text)
-      if (!data) return
-      if (typeof data.summary === 'string' && data.summary.trim()) setSummary(key, data.summary)
-      if (Array.isArray(data.facts)) addFacts(key, data.facts.map(String))
+      if (!data || typeof data !== 'object') return
+
+      const next = { ...cur, details: [...cur.details], completed: [...cur.completed], relevantFiles: [...cur.relevantFiles] }
+      if (typeof data.objective === 'string' && data.objective.trim()) next.objective = trim(data.objective, TEXT_MAX)
+      if (typeof data.work_state === 'string' && data.work_state.trim()) next.workState = trim(data.work_state, TEXT_MAX)
+      if (typeof data.active === 'string') next.active = trim(data.active, TEXT_MAX)
+      if (typeof data.blocked === 'string') next.blocked = trim(data.blocked, TEXT_MAX)
+      if (typeof data.next_move === 'string') next.nextMove = trim(data.next_move, TEXT_MAX)
+      if (Array.isArray(data.important_details)) next.details = mergeList(next.details, data.important_details, FACTS_MAX)
+      if (Array.isArray(data.completed)) next.completed = normList(data.completed, 6)
+      if (Array.isArray(data.relevant_files)) next.relevantFiles = normList(data.relevant_files, 8)
+      // Keep legacy summary aligned.
+      next.summary = trim(next.objective || next.workState || cur.summary, SUMMARY_MAX)
+      store(key, next)
     } catch {
-      // best-effort: ignore summarization failures
+      // best-effort
     } finally {
       refreshing = false
     }
