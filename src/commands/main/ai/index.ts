@@ -488,8 +488,8 @@ const runExchange = async (
         const missingResearch = !nudge && !selfRead && needsResearch(reply, msgs, firstUserText)
         // The strongest fix: if it asked for specific repo files, read them itself and
         // feed the real contents back. Never bounce "send me file X" to the user.
-        const askedFiles = selfRead ? repoPathsIn(reply) : []
-        if (askedFiles.length && round < lastRound) {
+        const askedFiles = selfRead && repo ? repoPathsIn(reply) : []
+        if (askedFiles.length && round < lastRound && repo) {
           const tools = await ensureTools(repo)
           await ensure()
           const got: string[] = []
@@ -517,7 +517,9 @@ const runExchange = async (
         }
       }
       if (agent.actions.length) {
-        const tools = await ensureTools(repo)
+        // Repo tools need a session; search/fetch do not.
+        const needsRepoTool = (t: string) => ['read', 'ls', 'grep', 'status', 'write', 'edit', 'rm', 'send', 'typecheck', 'test', 'sh'].includes(t)
+        const tools = repo ? await ensureTools(repo) : undefined
         await ensure()
         const results: string[] = agent.errors.map((e) => `[tool error] ${e}`)
         let doneText: string | undefined
@@ -540,16 +542,19 @@ const runExchange = async (
           const terminal = action.tool === 'sh' || action.tool === 'typecheck' || action.tool === 'test'
           const onData = running && terminal ? (chunk: string): void => queueLive(chunk) : undefined
           let out: string
-          if (!canWrite && (action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm' || action.tool === 'sh')) {
+          if (needsRepoTool(action.tool) && !tools) {
+            out = `[${action.tool}] error: repo tools not available`
+            failed = true
+          } else if (!canWrite && (action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm' || action.tool === 'sh')) {
             out = `[${action.tool}] error: ${action.tool === 'sh' ? 'terminal' : 'write'} not allowed for this request (read/explain only). Ask the user to confirm changes with @repo if needed.`
             failed = true
-          } else if (wantsChange && wantsCmd && !wantsTests && action.tool === 'write' && action.arg.startsWith('test/') && !(await tools.exists(action.arg))) {
+          } else if (wantsChange && wantsCmd && !wantsTests && action.tool === 'write' && action.arg.startsWith('test/') && !(await tools!.exists(action.arg))) {
             // Only block CREATING the feature as a new test file. Editing or
             // removing an existing test/ file is a legitimate fix/cleanup.
             out = `[${action.tool}] error: this is a FEATURE/COMMAND request, not a test. Create the command at src/commands/<category>/<name>.ts with a real run(ctx); do NOT create it under test/.`
             failed = true
           } else if (action.tool === 'send') {
-            out = await sendRepoPath(ctx, tools.root, action.arg)
+            out = await sendRepoPath(ctx, tools!.root, action.arg)
           } else {
             out = await runAgentAction(tools, action, onData)
           }
@@ -557,7 +562,7 @@ const runExchange = async (
           results.push(out)
           if (action.tool === 'ls') lsSeen.set(action.arg, out)
           let bad = /^\[(?:typecheck|test|sh)\] FAILED/m.test(out) || /^\[\w+\] error:/m.test(out)
-          if (!bad && (action.tool === 'write' || action.tool === 'edit') && action.arg.startsWith('src/commands/')) {
+          if (!bad && tools && (action.tool === 'write' || action.tool === 'edit') && action.arg.startsWith('src/commands/')) {
             const code = await tools.read(action.arg).catch(() => '')
             if (wrongInteractiveSend(code)) {
               out = `${out}\n[verify] WRONG: ${INTERACTIVE_FIX}`
@@ -603,7 +608,7 @@ const runExchange = async (
             msgs.push({ role: 'assistant', content: reply })
             msgs.push({
               role: 'user',
-              content: mustWrite
+              content: mustWrite && tools
                 ? `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\n${progressBlock(tools, round)}\n\n${writeMsg()}`
                 : `Tool results:\n${clip(results.join('\n\n'), 8000)}\n\nSummarize the result for the user in plain text. No tool markers. If something failed, say what failed clearly.`,
             })
@@ -616,7 +621,7 @@ const runExchange = async (
               const finPaths: string[] = []
               for (const act of fin.actions.slice(0, 6)) {
                 if (act.tool !== 'write' && act.tool !== 'edit' && act.tool !== 'rm') continue
-                if (!canWrite) break
+                if (!canWrite || !tools) break
                 if (wantsCmd && !wantsTests && act.tool === 'write' && act.arg.startsWith('test/') && !(await tools.exists(act.arg))) continue
                 const out = await runAgentAction(tools, act)
                 if (!/^\[\w+\] error:/m.test(out)) {
@@ -649,9 +654,9 @@ const runExchange = async (
         const stillMustWrite = changePending()
         msgs.push({
           role: 'user',
-          content: stillMustWrite
+          content: stillMustWrite && tools
             ? `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${progressBlock(tools, round)}\n\n${writeMsg()}`
-            : `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${progressBlock(tools, round)}\n\nContinue the loop (ACT -> OBSERVE -> repeat). Use @done only when the task is fully done and verified.`,
+            : `Tool results:\n${clip(results.join('\n\n'), 12_000)}\n\n${tools ? progressBlock(tools, round) : ''}\n\nContinue the loop (ACT -> OBSERVE -> repeat). Use @done only when the task is fully done and verified.`.replace(/\n\n\n+/g, '\n\n'),
         })
         continue
       }
@@ -856,13 +861,18 @@ export default {
       formatTaskScratchpad(histKey),
       priorWork ? `PRIOR TOOL WORK (already executed in this task - do NOT re-read these; continue from here and act: @edit/@write then @typecheck/@done):\n${priorWork}` : '',
     ].filter(Boolean).join('\n\n')
+    // Give the model a clear English hint; keep the original text for tone/language.
+    const normalizedHint = decision.normalized && decision.normalized.toLowerCase() !== query.trim().toLowerCase()
+      ? `\n\n[interpreted intent (for understanding; reply in the user's language/tone): ${decision.normalized}]`
+      : ''
+    const modelText = normalizedHint ? `${userText}${normalizedHint}` : userText
     try {
       const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined })
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
         system,
         ...history,
-        { role: 'user', content: userText, ...(files.length ? { files } : {}) },
+        { role: 'user', content: modelText, ...(files.length ? { files } : {}) },
       ]
       setAiBusy(true)
       try {

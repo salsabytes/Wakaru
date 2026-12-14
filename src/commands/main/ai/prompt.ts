@@ -127,6 +127,7 @@ const COMMON_FORMAT = [
 const DECISION_RUBRIC = [
   'BEHAVIOR:',
   '- Use recent conversation as primary context. For follow-ups ("itu", "yang tadi", "lanjut", "ganti"), continue naturally from history.',
+  '- Understand the user\'s meaning even if the message is slangy, abbreviated, misspelled, mixed-language, or unclear. If an [interpreted intent] hint is given, use it to understand what they want, but reply in the user\'s own language/tone.',
   '- Be direct and concise. No preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no narrating plans, no filler. Answer or act.',
   '- When the user tells you to do something, do it: act immediately with the available tools/markers. Never refuse or stall with excuses about missing access/executor/endpoint, and never substitute a status checklist for action.',
   '- A "fitur"/"feature"/"command" request means create the command at src/commands/<category>/<name>.ts with a real run(ctx). Never satisfy it with a test/ file, even when the feature is named "test".',
@@ -190,7 +191,11 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     : ''
 
   const repoBlock = !ctx.isOwner
-    ? 'Repo/workspace tools: unavailable (not owner). Do not claim to read/edit files. Use @run commands or answer from chat/context.'
+    ? [
+        'Repo file tools: unavailable (not owner). Do not claim to read/edit files in this repo.',
+        'Web research tools AVAILABLE: @search <query> and @fetch <url> are executed by the bot (real output returned). Use them when you need current/web info, then answer based on what you found. Write the @marker lines as plain text and the bot runs them.',
+        'You can also use @run:<command> for bot actions and answer from chat/context.',
+      ].join('\n')
     : opts.repoEnabled
       ? [
           opts.canWrite

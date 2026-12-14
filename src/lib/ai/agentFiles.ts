@@ -715,38 +715,43 @@ const webSearch = async (q: string): Promise<string> => {
 }
 
 export const runAgentAction = async (
-  tools: FileTools,
+  tools: FileTools | undefined,
   a: AgentAction,
   onData?: (chunk: string) => void,
 ): Promise<string> => {
+  // Repo tools need a session; search/fetch can run without one.
+  const t = (): FileTools => {
+    if (!tools) throw new Error('repo tools not available')
+    return tools
+  }
   try {
     if (a.tool === 'read') {
       const m = /\s+(\d+)\s*-\s*(\d+)\s*$/.exec(a.arg)
       const path = m ? a.arg.slice(0, m.index).trim() : a.arg
       const range = m ? { start: Number(m[1]), end: Number(m[2]) } : undefined
-      return `[read ${a.arg}]\n${await tools.read(path, range)}`
+      return `[read ${a.arg}]\n${await t().read(path, range)}`
     }
     if (a.tool === 'ls') {
       const rec = /^(?:-r|--recursive)\s*(.*)$/i.exec(a.arg)
       const path = rec ? rec[1].trim() : a.arg
-      return `[ls ${rec ? '-r ' : ''}${path || '.'}]\n${await tools.list(path, !!rec)}`
+      return `[ls ${rec ? '-r ' : ''}${path || '.'}]\n${await t().list(path, !!rec)}`
     }
-    if (a.tool === 'grep') return `[grep ${a.arg}]\n${await tools.grep(a.arg)}`
+    if (a.tool === 'grep') return `[grep ${a.arg}]\n${await t().grep(a.arg)}`
     if (a.tool === 'search') return `[search ${a.arg}]\n${await webSearch(a.arg)}`
     if (a.tool === 'fetch') return `[fetch ${a.arg}]\n${await webFetch(a.arg)}`
-    if (a.tool === 'status') return `[status]\n${await tools.gitStatus()}`
-    if (a.tool === 'write') return `[write] ${await tools.write(a.arg, a.content)}`
-    if (a.tool === 'edit') return `[edit] ${await tools.edit(a.arg, a.search, a.replace)}`
+    if (a.tool === 'status') return `[status]\n${await t().gitStatus()}`
+    if (a.tool === 'write') return `[write] ${await t().write(a.arg, a.content)}`
+    if (a.tool === 'edit') return `[edit] ${await t().edit(a.arg, a.search, a.replace)}`
     if (a.tool === 'rm') {
       try {
-        return `[rm] ${await tools.remove(a.arg)}`
+        return `[rm] ${await t().remove(a.arg)}`
       } catch (err) {
         const msg = (err as Error).message
         if (!/not found/i.test(msg)) throw err
         const base = a.arg.split('/').pop() ?? a.arg
         const near: string[] = []
         for (const dir of ['src', 'test']) {
-          const text = await tools.list(dir, true).catch(() => '')
+          const text = await t().list(dir, true).catch(() => '')
           for (const line of text.split('\n')) {
             const p = /^f\s+(.+)$/.exec(line.trim())?.[1]?.trim()
             if (!p || p.split('/').pop() !== base || near.includes(p)) continue
@@ -757,9 +762,9 @@ export const runAgentAction = async (
       }
     }
     if (a.tool === 'send') return `[send] error: no chat session`
-    if (a.tool === 'typecheck') { const r = await tools.typecheck(onData); return `[typecheck] ${r.ok ? 'ok' : 'FAILED'}\n${r.text}` }
-    if (a.tool === 'test') { const r = await tools.test(a.arg, onData); return `[test] ${r.ok ? 'ok' : 'FAILED'}\n${r.text}` }
-    if (a.tool === 'sh') { const r = await tools.sh(a.arg, onData); return `[sh] ${r.ok ? 'ok' : 'FAILED'} $ ${a.arg}\n${r.text}` }
+    if (a.tool === 'typecheck') { const r = await t().typecheck(onData); return `[typecheck] ${r.ok ? 'ok' : 'FAILED'}\n${r.text}` }
+    if (a.tool === 'test') { const r = await t().test(a.arg, onData); return `[test] ${r.ok ? 'ok' : 'FAILED'}\n${r.text}` }
+    if (a.tool === 'sh') { const r = await t().sh(a.arg, onData); return `[sh] ${r.ok ? 'ok' : 'FAILED'} $ ${a.arg}\n${r.text}` }
     return `[done] ${a.arg}`
   } catch (err) {
     return `[${a.tool}] error: ${(err as Error).message}`

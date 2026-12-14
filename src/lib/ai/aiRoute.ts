@@ -15,6 +15,8 @@ export interface IntentDecision {
   confidence: Confidence
   reason: string
   clarify?: string
+  // Clear English rewrite of the user's ask; helps the model understand messy prompts.
+  normalized?: string
   needs: { repo: boolean; web: boolean; bot: boolean; write: boolean }
 }
 
@@ -73,7 +75,7 @@ export const routeText = (query: string, quoted = '', recent = ''): string => {
 const INTENT_SYS: ChatMsg = {
   role: 'system',
   content: [
-    'Classify a Wakaru WhatsApp bot message. Reply ONLY JSON: {"intent":"...","confidence":"high|medium|low","needs":{"repo":bool,"web":bool,"bot":bool,"write":bool},"reason":"short","clarify":""}.',
+    'Classify a Wakaru WhatsApp bot message. Reply ONLY JSON: {"intent":"...","confidence":"high|medium|low","needs":{"repo":bool,"web":bool,"bot":bool,"write":bool},"reason":"short","clarify":"","normalized":""}.',
     'intent:',
     '- repo_read: read/list/search/inspect or explain how THIS bot/repo works or its files/commands/handlers (needs source).',
     '- repo_edit: add/change/delete/fix/test files/commands in THIS repo/workspace.',
@@ -94,6 +96,7 @@ const INTENT_SYS: ChatMsg = {
     '- "bikin/tambah command/fitur .nama di repo/Wakaru" = repo_edit. Follow-up "coba/tes/kirim percobaan" after that means test/continue the repo task, not a standalone bot_action.',
     '- If mode_override=repo: intent MUST be repo_read or repo_edit (needs.write=true when the user wants a change). If mode_override=chat: NEVER choose repo_read/repo_edit.',
     '- Use clarify with ONE short helpful question when the referent or scope is genuinely unclear (e.g. "edit yang tadi" with no earlier output). Bias: when unsure, prefer chat over repo_edit; prefer repo_read over repo_edit if user just wants to see/explain.',
+    '- normalized: rewrite the user message as a clear, short English instruction capturing the real intent (resolve "itu/tadi/ini" using context; keep names, code, numbers, file paths, command names). If the message is already clear English or a simple greeting/name, set normalized to "".',
   ].join('\n'),
 }
 
@@ -108,11 +111,13 @@ const norm = (d: any): IntentDecision => {
   const intent = allowed.includes(d?.intent) ? (d.intent as TaskIntent) : 'chat'
   const confidence = d?.confidence === 'high' || d?.confidence === 'medium' ? d.confidence : 'low'
   const needs = d?.needs || {}
+  const normalized = String(d?.normalized || '').trim().slice(0, 500)
   return {
     intent,
     confidence,
     reason: String(d?.reason || '').slice(0, 160),
     clarify: String(d?.clarify || '').slice(0, 220),
+    ...(normalized ? { normalized } : {}),
     needs: { repo: !!needs.repo, web: !!needs.web, bot: !!needs.bot, write: !!needs.write },
   }
 }
