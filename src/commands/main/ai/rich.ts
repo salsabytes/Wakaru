@@ -103,13 +103,11 @@ export const parseRich = (text: string): RichPart[] => {
     }
   }
 
-  // any HTML the model sends becomes a live preview card (Android only) PLUS
-  // the source code right after it, so everyone can still copy the code
+  // Send HTML as a live Android preview card. The full file is sent as a document by the caller.
   const pushPreview = (html: string) => {
     flush()
-    parts.push({ type: 'text', text: '📱 preview HTML cuma tampil di Android — kode sumbernya di bawah 👇' })
+    parts.push({ type: 'text', text: 'Preview HTML (Android). File .html dikirim juga biar bisa langsung dibuka.' })
     parts.push({ type: 'html', html })
-    pushCode(html, 'html')
   }
 
   for (let i = 0; i < lines.length; i++) {

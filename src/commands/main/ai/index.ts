@@ -1032,10 +1032,28 @@ export default {
         .trim()
     }
 
+    const sendHtmlDocs = async (parts: ReturnType<typeof parseRich>) => {
+      const htmls = parts.filter((p): p is { type: 'html'; html: string } => p.type === 'html')
+      for (let i = 0; i < htmls.length; i++) {
+        const name = htmls.length === 1 ? 'wakaru.html' : `wakaru-${i + 1}.html`
+        await ctx.sendDocument(Buffer.from(htmls[i].html, 'utf8'), name, 'text/html').catch((err) => {
+          logger.warn('ai html doc send failed:', err)
+        })
+      }
+    }
+
     const sendBody = async (text: string) => {
       const parts = parseRich(text)
       if (hasRich(parts)) {
-        try { await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' }); return } catch { await ctx.reply(waText(richToText(parts))); return }
+        try {
+          await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' })
+          await sendHtmlDocs(parts)
+          return
+        } catch {
+          await ctx.reply(waText(richToText(parts)))
+          await sendHtmlDocs(parts)
+          return
+        }
       }
       await ctx.reply(text)
     }
@@ -1165,10 +1183,12 @@ export default {
     if (hasRich(parts)) {
       try {
         await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' })
+        await sendHtmlDocs(parts)
         return
       } catch (err) {
         logger.warn('ai rich send failed, plain fallback:', err)
         await ctx.reply(waText(richToText(parts)))
+        await sendHtmlDocs(parts)
         return
       }
     }

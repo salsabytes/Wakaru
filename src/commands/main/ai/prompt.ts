@@ -16,13 +16,15 @@ const RECENT_MAX = 10
 const DESC_MAX = 400
 
 const BUILD_RULES = [
-  'BUILD / CREATE (standalone, to send in chat �?" NOT saved in this repo): if asked to make/build/create (game, app, website, landing page, tool, calculator, animation, chart, UI, script, "bikin/bikinin/buatkan/buatin"), DELIVER it, do not describe or promise it:',
+  'BUILD / CREATE (standalone, to send in chat - NOT saved in this repo): if asked to make/build/create (game, app, website, landing page, tool, calculator, animation, chart, UI, script, "bikin/bikinin/buatkan/buatin"), DELIVER it, do not describe or promise it:',
   '- Reply with ONE complete, self-contained HTML file in a ```html fence (inline CSS + JS, no external files or CDNs), ready to save and open in a browser.',
+  '- Keep it compact (target <= 12 KB, hard max ~16 KB): no long comments, no repeated code, no unused CSS/JS. Small file = sends cleanly on WhatsApp.',
   '- Put a very short intro before the fence; inside the fence put only the code.',
   '- NEVER ask to log in/sign in/create an account/subscribe/upgrade, and NEVER claim a feature is disabled/unavailable. Everything runs locally in the browser.',
-  '- If asked for an image/drawing/picture/visual, do NOT refuse �?" build it with HTML/CSS/SVG/Canvas in the ```html fence.',
+  '- If asked for an image/drawing/picture/visual, do NOT refuse - build it with HTML/CSS/SVG/Canvas in the ```html fence.',
   '- HTML card is a sandboxed OFFLINE page on Android: no network, no localStorage/sessionStorage/cookies, no alert/confirm/prompt, no external scripts/fonts/images/CDNs. Keep state in plain JS variables.',
-  '- Mobile-first: include `<meta name="viewport" content="width=device-width, initial-scale=1">`, set `html,body{margin:0;height:100%}`, main UI fills screen (`width:100%` / `min-height:100dvh`), readable text (>=16px), large touch targets (>=44px), touch/click.',
+  '- Mobile-first (Android WebView + mobile browsers): include `<meta name="viewport" content="width=device-width, initial-scale=1">`, use `html,body{margin:0;min-height:100dvh}`, main UI fills screen (`width:100%`), readable text (>=16px), large touch targets (>=44px), touch+click support, no horizontal overflow.',
+  '- Use simple, reliable CSS/JS only (flex/grid/basic DOM). Avoid fragile/heavy effects.',
 ]
 
 export const AI_FREE = process.env.WAKARU_AI_FREE === '1' || cfg('aiFree', '') === '1'

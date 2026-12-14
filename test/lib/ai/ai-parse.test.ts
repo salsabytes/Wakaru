@@ -160,13 +160,12 @@ test('parseRich turns unfenced HTML into a preview card', () => {
   assert.equal(parts.at(-1)?.type, 'text')
 })
 
-test('parseRich turns a plain html fence into preview + source code', () => {
+test('parseRich turns a plain html fence into an Android preview card', () => {
   const parts = parseRich('```html\n<div>ok</div>\n```')
   const card = parts.find((p) => p.type === 'html')
-  const code = parts.find((p) => p.type === 'code')
+  const codes = parts.filter((p) => p.type === 'code')
   assert.equal(card?.type === 'html' ? card.html : '', '<div>ok</div>')
-  assert.equal(code?.type === 'code' ? code.code : '', '<div>ok</div>')
-  assert.equal(code?.type === 'code' ? code.language : '', 'html')
+  assert.equal(codes.length, 0)
 })
 
 test('parseRich accepts 4-backtick fences', () => {
