@@ -898,6 +898,18 @@ export default {
         setAiBusy(false)
         if (toolLog.length && getTask(histKey)) updateTask(histKey, { worklog: mergeWorklog(prevTask?.worklog, toolLog) })
       }
+
+      // If the model dropped the HTML from its final summary, recover it from earlier messages.
+      if (decision.intent === 'build' && finalText && !/```html/i.test(finalText) && !/<!doctype\s+html/i.test(finalText)) {
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i].role !== 'assistant') continue
+          const c = String(msgs[i].content || '')
+          const fence = /```html\s*[\s\S]*?```/i.exec(c)
+          if (fence) { finalText = `${fence[0]}\n\n${finalText}`; break }
+          const doc = /<!doctype\s+html[\s\S]*<\/html>/i.exec(c)
+          if (doc) { finalText = `\`\`\`html\n${doc[0]}\n\`\`\`\n\n${finalText}`; break }
+        }
+      }
     } catch (err) {
       finalText = `[error] ${(err as Error).message}`
     }

@@ -20,6 +20,7 @@ const BUILD_RULES = [
   '- Reply with ONE complete, self-contained HTML file in a ```html fence (inline CSS + JS, no external files or CDNs), ready to save and open in a browser.',
   '- Keep it compact (target <= 12 KB, hard max ~16 KB): no long comments, no repeated code, no unused CSS/JS. Small file = sends cleanly on WhatsApp.',
   '- Put a very short intro before the fence; inside the fence put only the code.',
+  '- Do NOT use @write/@edit/@rm/@send for this. Put the full HTML in your chat reply only (the bot sends the .html file automatically).',
   '- NEVER ask to log in/sign in/create an account/subscribe/upgrade, and NEVER claim a feature is disabled/unavailable. Everything runs locally in the browser.',
   '- If asked for an image/drawing/picture/visual, do NOT refuse - build it with HTML/CSS/SVG/Canvas in the ```html fence.',
   '- HTML card is a sandboxed OFFLINE page on Android: no network, no localStorage/sessionStorage/cookies, no alert/confirm/prompt, no external scripts/fonts/images/CDNs. Keep state in plain JS variables.',
