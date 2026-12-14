@@ -283,27 +283,28 @@ const runExchange = async (
     if (!progress) progress = await startProgress(ctx, `${title}\n${await tx('aiThinking')}`)
     return progress
   }
+  const goalLine = firstUserText.replace(/\s+/g, ' ').trim().slice(0, 120)
   const show = async (status: string): Promise<void> => {
     const p = await ensure()
-    await p.update([title, ...lines, status].join('\n'))
+    await p.update([title, goalLine ? `goal: ${goalLine}` : '', ...lines, status].filter(Boolean).join('\n'))
   }
   const done = async (): Promise<void> => {
     if (progress) await show(lines.length ? await tx('aiCheckDone') : await tx('aiDone'))
   }
   const stepLabel = (tool: string, arg: string): string => {
-    if (tool === 'ls') return `?? ls ${arg || '.'}`
-    if (tool === 'read') return `?? read ${arg}`
-    if (tool === 'grep') return `?? grep ${arg}`
-    if (tool === 'search') return `?? search: ${arg}`
-    if (tool === 'fetch') return `?? fetch: ${arg}`
-    if (tool === 'status') return '?? status'
-    if (tool === 'write') return `?? write ${arg}`
-    if (tool === 'edit') return `?? edit ${arg}`
-    if (tool === 'rm') return `??? rm ${arg}`
-    if (tool === 'send') return `?? send ${arg}`
-    if (tool === 'typecheck') return '?? typecheck'
-    if (tool === 'test') return `?? test ${arg}`.trim()
-    return `?? ${tool} ${arg}`.trim()
+    if (tool === 'ls') return `list ${arg || '.'}`
+    if (tool === 'read') return `read ${arg}`
+    if (tool === 'grep') return `find ${arg}`
+    if (tool === 'search') return `search: ${arg}`
+    if (tool === 'fetch') return `open: ${arg}`
+    if (tool === 'status') return 'status'
+    if (tool === 'write') return `write ${arg}`
+    if (tool === 'edit') return `edit ${arg}`
+    if (tool === 'rm') return `delete ${arg}`
+    if (tool === 'send') return `send ${arg}`
+    if (tool === 'typecheck') return 'typecheck'
+    if (tool === 'test') return `test ${arg}`.trim()
+    return `${tool} ${arg}`.trim()
   }
   const logStep = (line: string): void => {
     lines.push(line)
@@ -338,11 +339,15 @@ const runExchange = async (
   //   3. Still nothing? Describe deterministically (files + typecheck).
   const autoDescribe = (): string => {
     const files = [...new Set(wrotePaths)]
-    const verify = lastTypecheck === 'ok' ? 'typecheck lolos' : lastTypecheck === 'failed' ? 'typecheck masih gagal' : ''
-    if (files.length) {
-      return `${wantsChange ? 'Perubahan diterapkan' : 'Selesai'}:\n${files.map((p) => `- ${p}`).join('\n')}${verify ? `\n\n${verify}.` : ''}`
-    }
-    return toolsRun ? 'Selesai — tidak ada file yang diubah.' : 'Selesai.'
+    const verify = lastTypecheck === 'ok' ? 'typecheck passed' : lastTypecheck === 'failed' ? 'typecheck failed' : ''
+    if (!toolsRun && !files.length) return 'Selesai.'
+    const out = [`Objective: ${goalLine || '-'}`]
+    out.push(`Status: ${lastTypecheck === 'failed' ? 'blocked' : 'done'}`)
+    if (files.length) out.push(`Changed:\n${files.map((p) => `- ${p}`).join('\n')}`)
+    else out.push('Changed: -')
+    if (verify) out.push(`Check: ${verify}`)
+    out.push(`Next: ${lastTypecheck === 'failed' ? 'fix the errors, then run typecheck again.' : files.length ? 'ready to test/use.' : 'no follow-up needed.'}`)
+    return out.join('\n')
   }
   const describeFinal = async (candidate: string, recent: string[] = []): Promise<string> => {
     const clean = cleanToolMarkers(candidate)
@@ -535,7 +540,7 @@ const runExchange = async (
         for (const action of ordered.slice(0, 8)) {
           const running = action.tool !== 'done'
           if (running) {
-            liveStatus = `? ${stepLabel(action.tool, (action as any).arg || '')}`
+            liveStatus = `[..] ${stepLabel(action.tool, (action as any).arg || '')}`
             liveTail = ''
             await show(liveStatus)
           }
@@ -579,7 +584,7 @@ const runExchange = async (
             if (!bad && (action.tool === 'write' || action.tool === 'edit' || action.tool === 'rm')) wrotePaths.push(action.arg)
             liveStatus = ''
             liveTail = ''
-            logStep(`${bad ? '?' : '?'} ${stepLabel(action.tool, (action as any).arg || '')}`)
+            logStep(`${bad ? '[!!]' : '[ok]'} ${stepLabel(action.tool, (action as any).arg || '')}`)
             await show(await tx('aiThinking'))
           }
           if (action.tool === 'done') {
@@ -888,13 +893,13 @@ export default {
         toolsRun = ex.toolsRun
         images = ex.images
       } catch (err) {
-        finalText = `? ${(err as Error).message}`
+        finalText = `[error] ${(err as Error).message}`
       } finally {
         setAiBusy(false)
         if (toolLog.length && getTask(histKey)) updateTask(histKey, { worklog: mergeWorklog(prevTask?.worklog, toolLog) })
       }
     } catch (err) {
-      finalText = `? ${(err as Error).message}`
+      finalText = `[error] ${(err as Error).message}`
     }
 
     if (repo?.tools) {
@@ -922,7 +927,7 @@ export default {
     } else if (repoEnabled && finalText && !finalText.startsWith('?')) {
       if (canWrite && wantsCodeChange(routeTextNow) && (deniesToolAccess(finalText) || (/status|belum diterapkan|belum ada file/i.test(finalText) && !toolsRun))) {
         updateTask(histKey, { status: 'blocked', notes: ['model stalled/denied'] })
-        finalText = '?? Aku sempat berhenti tanpa menjalankan perubahan, padahal akses repo & tool (read/write/typecheck/test) aktif. Coba kirim lagi pesan yang sama ya (aku akan lanjut kerjakan).'
+        finalText = 'Aku sempat berhenti tanpa menjalankan perubahan, padahal akses repo & tool (read/write/typecheck/test) aktif. Coba kirim lagi pesan yang sama ya (aku akan lanjut kerjakan).'
       } else updateTask(histKey, { status: 'done' })
     }
 
