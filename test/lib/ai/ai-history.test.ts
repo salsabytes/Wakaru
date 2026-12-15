@@ -68,3 +68,18 @@ test('old bulky code is compacted so the conversation survives', () => {
   assert.equal(h[1]?.content.includes('compacted'), true)
   assert.ok(h.length > 10)
 })
+
+test('over-budget history folds dropped context into a note', () => {
+  const big = 'pesan panjang '.repeat(1200) // ~16k chars each turn
+  for (let i = 0; i < 6; i++) {
+    const dropped = hist.saveAiHistory('budget:chat', `q${i} ${big}`, `a${i} ${big}`)
+    // later iterations should start dropping/compacting
+    if (i === 5) assert.ok(Array.isArray(dropped))
+  }
+  const h = hist.getAiHistory('budget:chat')
+  const all = h.map((m) => m.content).join('\n')
+  assert.ok(h.length <= 40)
+  assert.ok(all.includes('[earlier context compacted]') || all.includes('compacted'))
+  // newest turn should survive
+  assert.ok(all.includes('q5'))
+})

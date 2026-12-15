@@ -216,6 +216,12 @@ import type { ChatMsg } from './llm.ts'
 const refreshingKeys = new Set<string>()
 const lastRefreshAt = new Map<string, number>()
 const REFRESH_EVERY_MS = 3 * 60 * 1000
+const REFRESH_TTL_MS = 30 * 60 * 1000
+
+const pruneRefresh = (now: number): void => {
+  for (const [k, at] of lastRefreshAt) if (now - at > REFRESH_TTL_MS) lastRefreshAt.delete(k)
+  for (const k of refreshingKeys) if (!lastRefreshAt.has(k)) refreshingKeys.delete(k)
+}
 
 const tryParse = (text: string): any => {
   const raw = String(text || '').trim()
@@ -240,12 +246,54 @@ const mergeList = (prev: string[], next: unknown, max: number): string[] => {
 
 const pickStr = (v: unknown, max: number): string => (typeof v === 'string' && v.trim() ? trim(v, max) : '')
 
+export function scheduleDropSummary(
+  key: string,
+  dropped: ChatMsg[],
+  ask: (msgs: ChatMsg[]) => Promise<string | { text: string }>,
+): void {
+  if (!dropped.length) return
+  const now = Date.now()
+  pruneRefresh(now)
+  const dropKey = `drop:${key}`
+  if (refreshingKeys.has(dropKey)) return
+  refreshingKeys.add(dropKey)
+  void (async () => {
+    try {
+      const cur = getMemory(key)
+      const text = dropped
+        .map((m) => `${m.role}: ${String(m.content || '').replace(/\s+/g, ' ').trim().slice(0, 260)}`)
+        .filter(Boolean)
+        .slice(-12)
+        .join('\n')
+      if (!text) return
+      const out = await ask([
+        { role: 'system', content: 'Summarize dropped chat context for future turns. Return ONLY JSON: {"summary":"","important_details":[],"relevant_files":[]}. Factual, short, no secrets. Max 4 details/files, <= 160 chars each.' },
+        { role: 'user', content: `previous_summary: ${JSON.stringify({ summary: cur.summary, important_details: cur.details, relevant_files: cur.relevantFiles })}\n\ndropped_context:\n${text}` },
+      ])
+      const data = tryParse(typeof out === 'string' ? out : out?.text || '')
+      if (!data || typeof data !== 'object') return
+      const next = { ...cur, details: [...cur.details], relevantFiles: [...cur.relevantFiles] }
+      const summary = pickStr((data as any).summary, SUMMARY_MAX)
+      if (summary) next.summary = trim([cur.summary, summary].filter(Boolean).join(' | ').slice(-SUMMARY_MAX), SUMMARY_MAX)
+      if (Array.isArray((data as any).important_details)) next.details = mergeList(next.details, (data as any).important_details, FACTS_MAX)
+      if (Array.isArray((data as any).relevant_files)) next.relevantFiles = mergeList(next.relevantFiles, (data as any).relevant_files, 8)
+      if (!next.objective) next.objective = trim(next.summary, TEXT_MAX)
+      store(key, next)
+    } catch {
+      // best-effort
+    } finally {
+      refreshingKeys.delete(dropKey)
+    }
+  })()
+}
+
 export function scheduleMemoryRefresh(
   key: string,
   history: ChatMsg[],
   ask: (msgs: ChatMsg[]) => Promise<string | { text: string }>,
 ): void {
   const now = Date.now()
+  pruneRefresh(now)
   const last = lastRefreshAt.get(key) || 0
   if (refreshingKeys.has(key) || now - last < REFRESH_EVERY_MS || history.length < 6) return
   refreshingKeys.add(key)

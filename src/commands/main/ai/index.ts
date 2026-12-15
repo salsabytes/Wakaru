@@ -10,7 +10,7 @@ import { logger } from '../../../lib/logger.ts'
 import { fetchBuffer, UA } from '../../../lib/api/http.ts'
 import { sendRichParts } from '../../../lib/wa/richmsg.ts'
 import { clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
-import { handleMemoryIntent, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
+import { handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
 import { CONTINUE_HINT, intentToMode, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
 import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
@@ -964,8 +964,9 @@ export default {
     if (finalText === null) return
 
     if (finalText.trim()) {
-      saveAiHistory(histKey, userText, finalText, files)
+      const dropped = saveAiHistory(histKey, userText, finalText, files)
       if (pendingFiles.length) clearPendingAiFiles(histKey)
+      if (dropped.length) scheduleDropSummary(histKey, dropped, (m) => askLLM(m))
       scheduleMemoryRefresh(histKey, getAiHistory(histKey), (m) => askLLM(m))
     } else {
       finalText = await tx('aiEmpty')

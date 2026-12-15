@@ -4,6 +4,7 @@ import { readJson, register, saveJson } from '../disk.ts'
 
 const HISTORY_MAX = 40 // keep last N messages (20 user+assistant pairs)
 const HISTORY_TEXT_MAX = 24000 // rough text budget to avoid huge prompts
+const HISTORY_TOKEN_MAX = 6000 // rough token estimate (chars/4)
 const HISTORY_KEEP_RECENT = 10 // keep recent turns intact for natural follow-ups
 const CODE_FENCE_RE = /```[^\n]*\n([\s\S]*?)```/g
 export const FILE_MEMORY_MAX = 4 // max files remembered across history/pending
@@ -142,6 +143,8 @@ const compactOld = (content: string): string => {
 }
 
 const totalChars = (msgs: ChatMsg[]): number => msgs.reduce((n, m) => n + String(m.content || '').length, 0)
+const estTokens = (msgs: ChatMsg[]): number => Math.ceil(totalChars(msgs) / 4)
+const overBudget = (msgs: ChatMsg[]): boolean => totalChars(msgs) > HISTORY_TEXT_MAX || estTokens(msgs) > HISTORY_TOKEN_MAX
 
 const foldDropped = (dropped: ChatMsg[]): ChatMsg | null => {
   if (!dropped.length) return null
@@ -157,7 +160,7 @@ const foldDropped = (dropped: ChatMsg[]): ChatMsg | null => {
   return { role: 'assistant', content: `[earlier context compacted]\n${lines.join('\n')}` }
 }
 
-export function saveAiHistory(key: string, query: string, finalText: string, files: AiFileInput[] = []): void {
+export function saveAiHistory(key: string, query: string, finalText: string, files: AiFileInput[] = []): ChatMsg[] {
   const prev = getAiHistory(key)
   const old = prev.map((m, i) =>
     i < prev.length - HISTORY_KEEP_RECENT ? { ...m, content: compactOld(m.content) } : m,
@@ -167,17 +170,19 @@ export function saveAiHistory(key: string, query: string, finalText: string, fil
     { role: 'user', content: query, ...(files.length ? { files } : {}) },
     { role: 'assistant', content: finalText },
   ]
+  const droppedAll: ChatMsg[] = []
 
   if (next.length > HISTORY_MAX) {
     const cut = next.length - HISTORY_MAX
     const dropped = next.slice(0, cut)
+    droppedAll.push(...dropped)
     next = next.slice(cut)
     const note = foldDropped(dropped)
     if (note) next = [note, ...next].slice(-HISTORY_MAX)
   }
 
   // Shrink older messages first; only drop as a last resort.
-  for (let pass = 0; pass < 3 && totalChars(next) > HISTORY_TEXT_MAX && next.length > 4; pass++) {
+  for (let pass = 0; pass < 3 && overBudget(next) && next.length > 4; pass++) {
     let changed = false
     for (let i = 0; i < next.length - HISTORY_KEEP_RECENT; i++) {
       const before = String(next[i].content || '')
@@ -185,13 +190,14 @@ export function saveAiHistory(key: string, query: string, finalText: string, fil
       if (after !== before && after.length < before.length) {
         next[i] = { ...next[i], content: after }
         changed = true
-        if (totalChars(next) <= HISTORY_TEXT_MAX) break
+        if (!overBudget(next)) break
       }
     }
     if (!changed) break
   }
-  while (totalChars(next) > HISTORY_TEXT_MAX && next.length > 4) {
+  while (overBudget(next) && next.length > 4) {
     const dropped = next.slice(0, 2)
+    droppedAll.push(...dropped)
     next = next.slice(2)
     const note = foldDropped(dropped)
     if (note) {
@@ -208,4 +214,5 @@ export function saveAiHistory(key: string, query: string, finalText: string, fil
   touched.set(key, Date.now())
   pruneTouched()
   saveJson('ai-history.json')
+  return droppedAll
 }

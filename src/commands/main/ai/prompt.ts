@@ -210,6 +210,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
         ].join('\n')
       : 'Repo tools for this Wakaru workspace are NOT active for this request. Never claim you accessed or changed files/terminal. You can still chat, build standalone content, research (if tools available), or use @run bot commands.'
 
+  const handoff = [memory, task ? `active_task:\n${task}` : ''].filter(Boolean).join('\n\n')
   const parts: string[] = [
     voice,
     ...(markers ? [markers] : []),
@@ -219,7 +220,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     '',
     ...DECISION_RUBRIC,
     ...(intentLine ? ['', intentLine] : []),
-    ...(task ? ['', 'ACTIVE TASK:', task] : []),
+    ...(handoff ? ['', 'HANDOFF (compacted context; use this over guesses):', handoff] : []),
     '',
     ...COMMON_FORMAT,
     '',
@@ -231,7 +232,6 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     commandList || '(none)',
     ownerLine,
     ...(grounding ? ['', 'GROUNDING:', grounding] : []),
-    ...(memory ? ['', 'MEMORY:', memory] : []),
     '',
     'CONTEXT:',
     context,
