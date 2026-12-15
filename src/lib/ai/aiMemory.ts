@@ -212,13 +212,16 @@ export function describeMessage(msg: WAMessage, max = 180): string {
 
 import type { ChatMsg } from './llm.ts'
 
-// Async compaction refresh (best-effort, throttled).
-let refreshing = false
-let lastRefreshAt = 0
+// Async compaction refresh (best-effort, throttled, per-key).
+const refreshingKeys = new Set<string>()
+const lastRefreshAt = new Map<string, number>()
 const REFRESH_EVERY_MS = 3 * 60 * 1000
 
 const tryParse = (text: string): any => {
-  const m = String(text || '').match(/\{[\s\S]*\}/)
+  const raw = String(text || '').trim()
+  if (!raw) return null
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const m = (fenced?.[1] || raw).match(/\{[\s\S]*\}/)
   if (!m) return null
   try { return JSON.parse(m[0]) } catch { return null }
 }
@@ -235,28 +238,34 @@ const mergeList = (prev: string[], next: unknown, max: number): string[] => {
   return out.slice(-max)
 }
 
+const pickStr = (v: unknown, max: number): string => (typeof v === 'string' && v.trim() ? trim(v, max) : '')
+
 export function scheduleMemoryRefresh(
   key: string,
   history: ChatMsg[],
   ask: (msgs: ChatMsg[]) => Promise<string | { text: string }>,
 ): void {
   const now = Date.now()
-  if (refreshing || now - lastRefreshAt < REFRESH_EVERY_MS || history.length < 6) return
-  refreshing = true
-  lastRefreshAt = now
+  const last = lastRefreshAt.get(key) || 0
+  if (refreshingKeys.has(key) || now - last < REFRESH_EVERY_MS || history.length < 6) return
+  refreshingKeys.add(key)
+  lastRefreshAt.set(key, now)
+  if (lastRefreshAt.size > MEMORY_MAX_KEYS) {
+    for (const k of [...lastRefreshAt.keys()].slice(0, lastRefreshAt.size - MEMORY_MAX_KEYS)) lastRefreshAt.delete(k)
+  }
 
   void (async () => {
     try {
       const cur = getMemory(key)
-      const recent = history.slice(-14).map((m) => `${m.role}: ${String(m.content || '').slice(0, 500)}`).join('\n')
+      const recent = history.slice(-16).map((m) => `${m.role}: ${String(m.content || '').slice(0, 500)}`).join('\n')
       const prompt: ChatMsg[] = [
         {
           role: 'system',
           content: [
             'Build a compact handoff summary for the next AI turn. Return ONLY JSON with this shape:',
             '{"objective":"","important_details":[],"work_state":"","completed":[],"active":"","blocked":"","next_move":"","relevant_files":[]}',
-            'Rules: keep it factual and short; no secrets; no guessing; prefer durable info and current task state; max 6 items per list; keep each string under 180 chars.',
-            'Use the previous compaction as base and update it from the recent chat.',
+            'Rules: factual, short, no secrets, no guessing. Prefer durable facts and current task state. Max 6 items per list, each <= 180 chars.',
+            'Update the previous compaction using the recent chat. Keep still-relevant items.',
           ].join(' '),
         },
         {
@@ -283,21 +292,21 @@ export function scheduleMemoryRefresh(
       if (!data || typeof data !== 'object') return
 
       const next = { ...cur, details: [...cur.details], completed: [...cur.completed], relevantFiles: [...cur.relevantFiles] }
-      if (typeof data.objective === 'string' && data.objective.trim()) next.objective = trim(data.objective, TEXT_MAX)
-      if (typeof data.work_state === 'string' && data.work_state.trim()) next.workState = trim(data.work_state, TEXT_MAX)
-      if (typeof data.active === 'string') next.active = trim(data.active, TEXT_MAX)
-      if (typeof data.blocked === 'string') next.blocked = trim(data.blocked, TEXT_MAX)
-      if (typeof data.next_move === 'string') next.nextMove = trim(data.next_move, TEXT_MAX)
-      if (Array.isArray(data.important_details)) next.details = mergeList(next.details, data.important_details, FACTS_MAX)
+      next.objective = pickStr(data.objective, TEXT_MAX) || next.objective
+      next.workState = pickStr(data.work_state ?? data.workState, TEXT_MAX) || next.workState
+      next.active = pickStr(data.active, TEXT_MAX) || next.active
+      next.blocked = pickStr(data.blocked, TEXT_MAX) || next.blocked
+      next.nextMove = pickStr(data.next_move ?? data.nextMove, TEXT_MAX) || next.nextMove
+      if (Array.isArray(data.important_details ?? data.details)) next.details = mergeList(next.details, data.important_details ?? data.details, FACTS_MAX)
       if (Array.isArray(data.completed)) next.completed = normList(data.completed, 6)
-      if (Array.isArray(data.relevant_files)) next.relevantFiles = normList(data.relevant_files, 8)
+      if (Array.isArray(data.relevant_files ?? data.relevantFiles)) next.relevantFiles = mergeList(next.relevantFiles, data.relevant_files ?? data.relevantFiles, 8)
       // Keep legacy summary aligned.
       next.summary = trim(next.objective || next.workState || cur.summary, SUMMARY_MAX)
       store(key, next)
     } catch {
-      // best-effort
+      // best-effort; keep existing memory
     } finally {
-      refreshing = false
+      refreshingKeys.delete(key)
     }
   })()
 }

@@ -65,6 +65,6 @@ test('old bulky code is compacted so the conversation survives', () => {
   hist.saveAiHistory('compact:chat', 'bikin game', big)
   for (let i = 0; i < 8; i++) hist.saveAiHistory('compact:chat', `lanjut ${i}`, 'oke')
   const h = hist.getAiHistory('compact:chat')
-  assert.equal(h[1]?.content.includes('dipadatkan'), true)
+  assert.equal(h[1]?.content.includes('compacted'), true)
   assert.ok(h.length > 10)
 })

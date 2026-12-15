@@ -118,25 +118,91 @@ export function clearPendingAiFiles(key: string): void {
   pending.delete(key)
 }
 
-// Code/HTML replies can be tens of KB; keep old ones as a short marker so the
-// text budget doesn't wipe the conversation (and the bot stays on-topic).
+// Keep old messages small so history stays useful (topic + intent) without blowing the prompt.
+const OLD_TEXT_MAX = 700
+
 const compactCode = (content: string): string =>
   content.replace(CODE_FENCE_RE, (all: string, body: string) =>
-    body.length > 800 ? `[kode ${body.length} karakter — dipadatkan di history]` : all,
+    body.length > 800 ? `[code block compacted, ${body.length} chars]` : all,
   )
+
+const clipText = (s: string, max: number): string => {
+  const t = String(s || '').trim()
+  if (t.length <= max) return t
+  return t.slice(0, max - 1).trimEnd() + '?'
+}
+
+const compactOld = (content: string): string => {
+  const noCode = compactCode(String(content || ''))
+  if (noCode.length <= OLD_TEXT_MAX) return noCode
+  // Keep head + tail so intent and the latest point survive.
+  const head = noCode.slice(0, 420).trimEnd()
+  const tail = noCode.slice(-180).trimStart()
+  return `${head}\n?[compacted ${noCode.length} chars]?\n${tail}`
+}
+
+const totalChars = (msgs: ChatMsg[]): number => msgs.reduce((n, m) => n + String(m.content || '').length, 0)
+
+const foldDropped = (dropped: ChatMsg[]): ChatMsg | null => {
+  if (!dropped.length) return null
+  const lines = dropped
+    .map((m) => {
+      const text = compactOld(m.content).replace(/\s+/g, ' ').trim()
+      if (!text) return ''
+      return `${m.role}: ${clipText(text, 180)}`
+    })
+    .filter(Boolean)
+    .slice(-8)
+  if (!lines.length) return null
+  return { role: 'assistant', content: `[earlier context compacted]\n${lines.join('\n')}` }
+}
 
 export function saveAiHistory(key: string, query: string, finalText: string, files: AiFileInput[] = []): void {
   const prev = getAiHistory(key)
   const old = prev.map((m, i) =>
-    i < prev.length - HISTORY_KEEP_RECENT ? { ...m, content: compactCode(m.content) } : m,
+    i < prev.length - HISTORY_KEEP_RECENT ? { ...m, content: compactOld(m.content) } : m,
   )
   let next: ChatMsg[] = [
     ...old,
     { role: 'user', content: query, ...(files.length ? { files } : {}) },
     { role: 'assistant', content: finalText },
   ]
-  next = next.slice(-HISTORY_MAX)
-  while (next.reduce((n, m) => n + m.content.length, 0) > HISTORY_TEXT_MAX && next.length > 4) next = next.slice(2)
+
+  if (next.length > HISTORY_MAX) {
+    const cut = next.length - HISTORY_MAX
+    const dropped = next.slice(0, cut)
+    next = next.slice(cut)
+    const note = foldDropped(dropped)
+    if (note) next = [note, ...next].slice(-HISTORY_MAX)
+  }
+
+  // Shrink older messages first; only drop as a last resort.
+  for (let pass = 0; pass < 3 && totalChars(next) > HISTORY_TEXT_MAX && next.length > 4; pass++) {
+    let changed = false
+    for (let i = 0; i < next.length - HISTORY_KEEP_RECENT; i++) {
+      const before = String(next[i].content || '')
+      const after = compactOld(before)
+      if (after !== before && after.length < before.length) {
+        next[i] = { ...next[i], content: after }
+        changed = true
+        if (totalChars(next) <= HISTORY_TEXT_MAX) break
+      }
+    }
+    if (!changed) break
+  }
+  while (totalChars(next) > HISTORY_TEXT_MAX && next.length > 4) {
+    const dropped = next.slice(0, 2)
+    next = next.slice(2)
+    const note = foldDropped(dropped)
+    if (note) {
+      if (next[0]?.role === 'assistant' && String(next[0].content || '').startsWith('[earlier context compacted]')) {
+        next[0] = { ...next[0], content: clipText(`${next[0].content}\n${note.content.replace('[earlier context compacted]\n', '')}`, 1800) }
+      } else {
+        next = [note, ...next]
+      }
+    }
+  }
+
   limitFiles(next)
   history.set(key, next)
   touched.set(key, Date.now())
