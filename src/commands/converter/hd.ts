@@ -46,6 +46,8 @@ export default {
         : undefined
     if (!media) return ctx.reply(await tx('hdUsage'))
 
+    const mark = (e: string) => ctx.react(e).catch(() => {})
+    await mark('⏳')
     try {
       const buf = await media.download()
       const out = await upscaleImage(buf).catch((err: Error) => {
@@ -53,10 +55,15 @@ export default {
         return undefined
       })
       const hd = out ?? (await upscaleLocal(buf))
-      if (!hd) return ctx.reply(await tx('notBuilt'))
+      if (!hd) {
+        await mark('❌')
+        return ctx.reply(await tx('notBuilt'))
+      }
       await ctx.sendImage(hd)
+      await mark('✅')
     } catch (err) {
       logger.error('hd error:', err)
+      await mark('❌')
       if (isExpiredMedia(err)) return ctx.reply(await tx('mediaExpired'))
       await ctx.reply(await tx('hdFailed'))
     }
