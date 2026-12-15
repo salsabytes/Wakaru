@@ -12,7 +12,7 @@ import { formatTaskScratchpad } from '../../../lib/ai/aiTask.ts'
 import type { IntentDecision } from '../../../lib/ai/aiRoute.ts'
 
 const PARTICIPANT_MAX = 80
-const RECENT_MAX = 10
+const RECENT_MAX = 25
 const DESC_MAX = 400
 
 const BUILD_RULES = [
@@ -113,7 +113,7 @@ async function buildContext(ctx: CommandContext): Promise<string> {
         return `${who}: ${describeMessage(m, 180)}`
       }),
     )
-    lines.push(`recent messages in this chat (oldest -> newest, background context):\n${chatLines.join('\n')}`)
+    lines.push(`recent chat messages visible to you (oldest -> newest, ${chatLines.length} msgs). Use this to recap/summarize when asked; do NOT ask the user to paste chat logs:\n${chatLines.join('\n')}`)
   }
   return lines.join('\n')
 }
@@ -131,6 +131,7 @@ const COMMON_FORMAT = [
 const DECISION_RUBRIC = [
   'BEHAVIOR:',
   '- Use recent conversation as primary context. For follow-ups ("itu", "yang tadi", "lanjut", "ganti"), continue naturally from history.',
+  '- If asked to recap/summarize recent chat messages ("rekap chat terakhir", etc.), use recent chat messages from CONTEXT. They are visible; never ask the user to paste/resend them.',
   '- Understand the user\'s meaning even if the message is slangy, abbreviated, misspelled, mixed-language, or unclear. If an [interpreted intent] hint is given, use it to understand what they want, but reply in the user\'s own language/tone.',
   '- Be direct and concise. No preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no narrating plans, no filler. Answer or act.',
   '- When the user tells you to do something, do it: act immediately with the available tools/markers. Never refuse or stall with excuses about missing access/executor/endpoint, and never substitute a status checklist for action.',
