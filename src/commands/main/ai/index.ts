@@ -798,9 +798,14 @@ export default {
     }
 
     const imageSearchReq = /\b(cari(?:in|kan)?|carikan|pilih(?:kan)?|gambar|foto|wallpaper|image|photo|picture|pinterest)\b/i.test(query)
-    // Give the owner read/research tools by default so the model checks real code/APIs first.
-    // Writes stay gated below.
-    const repoEnabled = ctx.isOwner && !imageSearchReq
+    // Repo tools only when the task is actually about this repo/research.
+    // Chat/build/bot_action should answer from context/commands, not code spelunking.
+    const repoEnabled = ctx.isOwner && !imageSearchReq && (
+      forced === 'repo' ||
+      decision.intent === 'repo_read' ||
+      decision.intent === 'repo_edit' ||
+      decision.intent === 'research'
+    )
     const prevTask = getTask(histKey)
     const continuingRepoTask = !!(prevTask && prevTask.status === 'active' && isActiveRepoTask(histKey))
     if (continuingRepoTask && !TOPIC_BREAK.test(query) && !forced) {
