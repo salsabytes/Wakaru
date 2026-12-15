@@ -39,7 +39,7 @@ const clip = (s: string, n: number): string => {
   return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t
 }
 
-async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; includeRecent?: boolean } = {}): Promise<string> {
+async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; includeRecent?: boolean; includeMembers?: boolean } = {}): Promise<string> {
   const lines = [`chat: ${ctx.chat}`, `sender: ${ctx.sender}`, ctx.isGroup ? 'chat type: group' : 'chat type: private']
   if (ctx.pushName) lines.push(`sender pushname: ${ctx.pushName}`)
   if (ctx.mtype !== 'conversation') lines.push(`user's message has media (${ctx.mtype}) – media commands like sticker can use it`)
@@ -90,16 +90,18 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
           [p.id, p.lid, p.phoneNumber].some((x) => x && x.split(/[:@]/)[0] === ctx.sender.split(/[:@]/)[0]),
         )
         if (me?.notify) lines.push(`current sender name in group: ${me.notify}`)
-        const members = meta.participants
-          .slice(0, PARTICIPANT_MAX)
-          .map((p) => {
-            const jid = pnOf(p) || p.id
-            const num = jid.split(/[:@]/)[0]
-            const name = p.notify || (p as any).name || num
-            return `${name} | ${num} | ${jid}`
-          })
-          .join('\n')
-        if (members) lines.push(`group members (name | number | id). To tag someone write @number in your message:\n${members}`)
+        if (opts.includeMembers !== false) {
+          const members = meta.participants
+            .slice(0, PARTICIPANT_MAX)
+            .map((p) => {
+              const jid = pnOf(p) || p.id
+              const num = jid.split(/[:@]/)[0]
+              const name = p.notify || (p as any).name || num
+              return `${name} | ${num} | ${jid}`
+            })
+            .join('\n')
+          if (members) lines.push(`group members (name | number | id). To tag someone write @number in your message:\n${members}`)
+        }
       }
     } catch {}
   }
@@ -107,11 +109,18 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
   const recentLimit = Math.max(1, Math.min(50, opts.recentLimit ?? RECENT_MAX))
   const recent = opts.includeRecent === false ? [] : recentByChat(ctx.chat, recentLimit)
   if (recent.length) {
+    const fmtTime = (m: any): string => {
+      const ts = Number((m as any).messageTimestamp || 0)
+      if (!ts) return ''
+      const d = new Date(ts * 1000)
+      return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('id-ID', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+    }
     const chatLines = await Promise.all(
       recent.map(async (m) => {
         const jid = await resolveJid(ctx.sock, String(m.key?.participant ?? m.key?.remoteJid ?? ''), ctx.chat)
         const who = jid.split(/[:@]/)[0] || '?'
-        return `${who}: ${describeMessage(m, 180)}`
+        const t = fmtTime(m)
+        return `${t ? `[${t}] ` : ''}${who}: ${describeMessage(m, 180)}`
       }),
     )
     lines.push(`recent chat messages visible to you (oldest -> newest, ${chatLines.length} msgs). Use this to recap/summarize when asked; do NOT ask the user to paste chat logs:\n${chatLines.join('\n')}`)
@@ -155,12 +164,13 @@ export interface AgentSystemOpts {
   intent?: IntentDecision
   activeTask?: string
   recentLimit?: number
+  includeMembers?: boolean
 }
 
 export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpts): Promise<ChatMsg> {
   const histKey = `${ctx.chat}:${ctx.sender}`
   const [context, contributors, commands] = await Promise.all([
-    buildContext(ctx, { recentLimit: opts.recentLimit }),
+    buildContext(ctx, { recentLimit: opts.recentLimit, includeMembers: opts.includeMembers }),
     fetchContributors(),
     listCommands(),
   ])

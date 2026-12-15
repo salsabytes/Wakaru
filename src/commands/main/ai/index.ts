@@ -9,7 +9,7 @@ import { tx } from '../../../lib/lang.ts'
 import { logger } from '../../../lib/logger.ts'
 import { fetchBuffer, UA } from '../../../lib/api/http.ts'
 import { sendRichParts } from '../../../lib/wa/richmsg.ts'
-import { clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
+import { clearAiHistory, clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
 import { handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
 import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest, isImageRequest, isUrlResearchRequest, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
@@ -229,7 +229,7 @@ const needsResearch = (reply: string, history: ChatMsg[], userText: string): boo
   return false
 }
 
-const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'research' | 'selfread', denial: boolean): string => {
+const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'research' | 'selfread', denial: boolean, hasRepo = true): string => {
   if (nudge === 'listing') {
     return 'List it now with a real tool (@ls -r . for full structure) then answer with the paths exactly as returned (```txt tree). Do not invent.'
   }
@@ -239,7 +239,9 @@ const nudgeMessage = (nudge: 'stall' | 'listing' | 'claim' | 'continue' | 'resea
       'Read the real code now and act on it. Asking the user for repo source is not allowed while @read/@grep/@typecheck are available.'
   }
   if (nudge === 'research') {
-    return 'Do not guess, do not narrate, and do not give a confident final answer yet. Emit tool lines now. 1) @read/@grep the real local code and a working example in this repo (and relevant node_modules types/lib for API shape, reference only). 2) @search the web for current docs/issues/behavior, then @fetch the best sources. Base your answer on evidence and name the files/URLs you checked. Only then @done.'
+    return hasRepo
+      ? 'Do not guess, do not narrate, and do not give a confident final answer yet. Emit tool lines now. 1) @read/@grep the real local code and a working example in this repo (and relevant node_modules types/lib for API shape, reference only). 2) @search the web for current docs/issues/behavior, then @fetch the best sources. Base your answer on evidence and name the files/URLs you checked. Only then @done.'
+      : 'Do not guess, do not narrate, and do not give a confident final answer yet. Emit tool lines now. Use @search <query> for current web info, then @fetch the best URLs. Base your answer on evidence and name the URLs you checked. Then answer clearly.'
   }
   if (nudge === 'stall') {
     return 'You DO have repo/workspace access in this session. The bot executes every @tool line and returns real output. @read/@ls/@grep/@status/@search/@fetch' +
@@ -511,7 +513,7 @@ const runExchange = async (
         if ((nudge || (denial && unfinished) || stalled || selfRead || missingResearch) && nudges < maxNudges && round < lastRound) {
           nudges++
           msgs.push({ role: 'assistant', content: reply })
-          msgs.push({ role: 'user', content: nudgeMessage(selfRead ? 'selfread' : (nudge || (missingResearch ? 'research' : (unfinished ? 'continue' : 'stall'))), denial) })
+          msgs.push({ role: 'user', content: nudgeMessage(selfRead ? 'selfread' : (nudge || (missingResearch ? 'research' : (unfinished ? 'continue' : 'stall'))), denial, !!repo) })
           continue
         }
         // A change is unfinished: never let reads/lists end the turn. Keep pushing
@@ -755,6 +757,11 @@ export default {
     const memIntent = handleMemoryIntent(histKey, query)
     if (memIntent) {
       if (pendingFiles.length) clearPendingAiFiles(histKey)
+      if (memIntent === 'reset') {
+        clearAiHistory(histKey)
+        clearTask(histKey)
+        return ctx.reply('Oke, konteks obrolan AI di chat ini aku reset ya. Mulai topik baru.')
+      }
       return ctx.reply(memIntent === 'forgot' ? 'Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.' : 'Oke, aku ingat itu ya.')
     }
 
@@ -903,7 +910,8 @@ export default {
     const modelText = normalizedHint ? `${userText}${normalizedHint}` : userText
     try {
       const recentLimit = asksChatRecap ? Math.max(25, recapCount ?? 25) : (decision.intent === 'bot_action' || decision.intent === 'chat' ? 12 : 25)
-      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit })
+      const includeMembers = !asksChatRecap
+      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers })
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
         system,

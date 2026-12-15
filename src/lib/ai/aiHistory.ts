@@ -80,6 +80,14 @@ if (legacyMedia) saveJson('ai-history.json')
 
 export const aiHasHistory = (key: string): boolean => history.has(key)
 
+export function clearAiHistory(key: string): void {
+  ;(history as any).del?.(key)
+  if (history.has(key)) (history as any).delete?.(key)
+  touched.delete(key)
+  pending.delete(key)
+  saveJson('ai-history.json')
+}
+
 export const getAiHistory = (key: string): ChatMsg[] => history.get(key) ?? []
 
 // Copy the messages, keep at most `budget` files newest-first within the byte cap.

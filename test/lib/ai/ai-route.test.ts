@@ -8,12 +8,15 @@ test('extractChatRecapCount detects recap count', () => {
   assert.equal(extractChatRecapCount('tolong rangkum 15 pesan terakhir'), 15)
   assert.equal(extractChatRecapCount('last 30 messages'), 30)
   assert.equal(extractChatRecapCount('rekap chat terakhir'), null)
+  assert.equal(extractChatRecapCount('ringkas 200 pesan terakhir'), 50)
 })
 
 test('isChatRecapRequest detects chat recap but not url summary', () => {
   assert.equal(isChatRecapRequest('rekap 20 chat terakhir'), true)
   assert.equal(isChatRecapRequest('tolong rangkum pesan terakhir'), true)
+  assert.equal(isChatRecapRequest('summarize last 10 messages'), true)
   assert.equal(isChatRecapRequest('rangkum isi url ini https://example.com'), false)
+  assert.equal(isChatRecapRequest('rekap 20 chat terakhir https://example.com'), false)
   assert.equal(isChatRecapRequest('apa kabar'), false)
 })
 
@@ -21,6 +24,7 @@ test('isUrlResearchRequest detects url research', () => {
   assert.equal(isUrlResearchRequest('rangkum isi https://example.com'), true)
   assert.equal(isUrlResearchRequest('cek https://github.com/foo/bar'), true)
   assert.equal(isUrlResearchRequest('https://example.com'), false)
+  assert.equal(isUrlResearchRequest('jelasin ini https://example.com/page'), true)
 })
 
 test('isImageRequest detects image asks', () => {

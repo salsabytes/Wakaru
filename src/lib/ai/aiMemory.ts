@@ -168,10 +168,14 @@ export function formatMemory(key: string): string {
   return lines.join('\n')
 }
 
-// Natural language remember/forget.
-export function handleMemoryIntent(key: string, text: string): 'remembered' | 'forgot' | null {
+// Natural language remember/forget/reset.
+export function handleMemoryIntent(key: string, text: string): 'remembered' | 'forgot' | 'reset' | null {
   const t = String(text || '').trim()
   if (!t) return null
+
+  if (/\b(reset|clear)\s+(konteks|context|chat|obrolan|percakapan|topik)\b|\b(lupa(?:kan)?|hapus|reset)\s+(konteks|context|obrolan|percakapan|topik)(\s+ini)?\b|\btopik\s+baru\b|\bmulai\s+ulang(\s+obrolan)?\b|\bnew\s+topic\b/i.test(t)) {
+    return 'reset'
+  }
 
   if (/\b(lupa(?:kan)?\s+(semua\s+)?(ingatan|memori)|hapus\s+(semua\s+)?(ingatan|memori)|clear\s+(my\s+)?memory|forget\s+(everything|all|my\s+memory))\b/i.test(t)) {
     clearMemory(key)
