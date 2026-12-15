@@ -18,6 +18,21 @@ const BIN = join(
 
 const isImage = (t?: string) => t === 'imageMessage'
 
+// Rust sidecar round-trip: temp dir + binary check are paid only when the API lane dies
+async function upscaleLocal(buf: Buffer): Promise<Buffer | undefined> {
+  if (!existsSync(BIN)) return undefined
+  const dir = await mkdtemp(join(tmpdir(), 'wakaru-hd-'))
+  try {
+    const input = join(dir, 'photo.bin')
+    const output = join(dir, 'hd.png')
+    await writeFile(input, buf)
+    await exec(BIN, ['hd', input, output], { timeout: 60_000 })
+    return await readFile(output)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 export default {
   name: 'hd',
   desc: 'upscale a photo 2x with AI (iloveimg, Rust fallback)',
@@ -30,28 +45,20 @@ export default {
         ? ctx.quoted
         : undefined
     if (!media) return ctx.reply(await tx('hdUsage'))
-    if (!existsSync(BIN)) return ctx.reply(await tx('notBuilt'))
 
-    const dir = await mkdtemp(join(tmpdir(), 'wakaru-hd-'))
     try {
       const buf = await media.download()
-      try {
-        await ctx.sendImage(await upscaleImage(buf))
-        return
-      } catch (err) {
-        logger.error('hd api failed, rust fallback:', (err as Error).message)
-      }
-      const input = join(dir, 'photo.bin')
-      const output = join(dir, 'hd.png')
-      await writeFile(input, buf)
-      await exec(BIN, ['hd', input, output], { timeout: 60_000 })
-      await ctx.sendImage(await readFile(output))
+      const out = await upscaleImage(buf).catch((err: Error) => {
+        logger.error('hd api failed, rust fallback:', err.message)
+        return undefined
+      })
+      const hd = out ?? (await upscaleLocal(buf))
+      if (!hd) return ctx.reply(await tx('notBuilt'))
+      await ctx.sendImage(hd)
     } catch (err) {
       logger.error('hd error:', err)
       if (isExpiredMedia(err)) return ctx.reply(await tx('mediaExpired'))
       await ctx.reply(await tx('hdFailed'))
-    } finally {
-      await rm(dir, { recursive: true, force: true })
     }
   },
 }
