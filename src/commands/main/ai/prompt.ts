@@ -39,7 +39,7 @@ const clip = (s: string, n: number): string => {
   return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t
 }
 
-async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; includeRecent?: boolean; includeMembers?: boolean } = {}): Promise<string> {
+async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; includeRecent?: boolean; includeMembers?: boolean; sinceMs?: number } = {}): Promise<string> {
   const lines = [`chat: ${ctx.chat}`, `sender: ${ctx.sender}`, ctx.isGroup ? 'chat type: group' : 'chat type: private']
   if (ctx.pushName) lines.push(`sender pushname: ${ctx.pushName}`)
   if (ctx.mtype !== 'conversation') lines.push(`user's message has media (${ctx.mtype}) – media commands like sticker can use it`)
@@ -107,7 +107,8 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
   }
 
   const recentLimit = Math.max(1, Math.min(50, opts.recentLimit ?? RECENT_MAX))
-  const recent = opts.includeRecent === false ? [] : recentByChat(ctx.chat, recentLimit)
+  let recent = opts.includeRecent === false ? [] : recentByChat(ctx.chat, recentLimit)
+  if (opts.sinceMs) recent = recent.filter((m) => Number((m as any).messageTimestamp || 0) * 1000 >= opts.sinceMs!)
   if (recent.length) {
     const fmtTime = (m: any): string => {
       const ts = Number((m as any).messageTimestamp || 0)
@@ -165,12 +166,13 @@ export interface AgentSystemOpts {
   activeTask?: string
   recentLimit?: number
   includeMembers?: boolean
+  sinceMs?: number
 }
 
 export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpts): Promise<ChatMsg> {
   const histKey = `${ctx.chat}:${ctx.sender}`
   const [context, contributors, commands] = await Promise.all([
-    buildContext(ctx, { recentLimit: opts.recentLimit, includeMembers: opts.includeMembers }),
+    buildContext(ctx, { recentLimit: opts.recentLimit, includeMembers: opts.includeMembers, sinceMs: opts.sinceMs }),
     fetchContributors(),
     listCommands(),
   ])

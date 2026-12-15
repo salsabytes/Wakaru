@@ -145,6 +145,23 @@ export function clearMemory(key: string): void {
   saveJson('ai-memory.json')
 }
 
+export function clearHandoff(key: string): void {
+  const cur = mem.get(key)
+  if (!cur) return
+  // Keep durable facts/preferences; clear active topic/handoff.
+  cur.objective = ''
+  cur.workState = ''
+  cur.completed = []
+  cur.active = ''
+  cur.blocked = ''
+  cur.nextMove = ''
+  cur.relevantFiles = []
+  cur.summary = ''
+  cur.updatedAt = Date.now()
+  mem.set(key, cur)
+  saveJson('ai-memory.json')
+}
+
 // Compact, structured handoff for the system prompt.
 export function formatMemory(key: string): string {
   const m = getMemory(key)

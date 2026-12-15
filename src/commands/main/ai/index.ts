@@ -10,7 +10,7 @@ import { logger } from '../../../lib/logger.ts'
 import { fetchBuffer, UA } from '../../../lib/api/http.ts'
 import { sendRichParts } from '../../../lib/wa/richmsg.ts'
 import { clearAiHistory, clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
-import { handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
+import { clearHandoff, handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
 import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest, isImageRequest, isUrlResearchRequest, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
 import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
@@ -760,6 +760,7 @@ export default {
       if (memIntent === 'reset') {
         clearAiHistory(histKey)
         clearTask(histKey)
+        clearHandoff(histKey)
         return ctx.reply('Oke, konteks obrolan AI di chat ini aku reset ya. Mulai topik baru.')
       }
       return ctx.reply(memIntent === 'forgot' ? 'Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.' : 'Oke, aku ingat itu ya.')
@@ -812,6 +813,18 @@ export default {
     const recapCount = extractChatRecapCount(query)
     const asksChatRecap = isChatRecapRequest(query)
     const wantsUrlResearch = isUrlResearchRequest(query)
+    let recapSinceMs: number | undefined
+    if (asksChatRecap) {
+      const q = query.toLowerCase()
+      if (/\bhari ini\b|\btoday\b/.test(q)) {
+        const d = new Date(); d.setHours(0, 0, 0, 0); recapSinceMs = d.getTime()
+      } else {
+        const m = q.match(/\bsejak\s+jam\s+(\d{1,2})(?:[:.](\d{2}))?\b/)
+        if (m) {
+          const d = new Date(); d.setHours(Number(m[1]) || 0, Number(m[2] || 0), 0, 0); recapSinceMs = d.getTime()
+        }
+      }
+    }
     if (asksChatRecap && !forced) {
       decision = { ...decision, intent: 'chat', reason: `${decision.reason} (chat recap from visible context)`, needs: { ...decision.needs, repo: false, web: false, bot: false, write: false } }
     } else if (wantsUrlResearch && !forced && decision.intent !== 'repo_edit' && decision.intent !== 'repo_read') {
@@ -911,7 +924,7 @@ export default {
     try {
       const recentLimit = asksChatRecap ? Math.max(25, recapCount ?? 25) : (decision.intent === 'bot_action' || decision.intent === 'chat' ? 12 : 25)
       const includeMembers = !asksChatRecap
-      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers })
+      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers, sinceMs: recapSinceMs })
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
         system,
