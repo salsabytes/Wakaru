@@ -462,7 +462,7 @@ const runExchange = async (
       continue
     }
 
-    if (repo) {
+    if (repo || opts?.intent?.intent === 'research' || opts?.intent?.needs?.web) {
       const agent = parseAgentActions(reply)
       const unfinished = changePending()
       // Accept codegen-style fenced blocks (path=...) even without a @write marker.
@@ -485,12 +485,12 @@ const runExchange = async (
           msgs.push({ role: 'user', content: `Your tool call was rejected (malformed), nothing ran:\n${agent.errors.join('\n')}\n\nEmit the marker again in exactly that format in the same reply. Do not stop.` })
           continue
         }
-        const nudge = repoNudge(reply, toolsRun, unfinished)
+        const nudge = repo ? repoNudge(reply, toolsRun, unfinished) : null
         const denial = deniesToolAccess(reply) ||
           /status fitur|belum akan mengklaim|tool.{0,20}(edit|write|typecheck|test).{0,30}(tidak|unavailable)|belum berhasil (?:dibuat|diterapkan|diubah)|tidak ada operasi (?:edit|write|tulis)|executor (?:repo|repository) (?:tidak|nggak|belum)|tidak akan mengarang/i.test(reply)
-        const stalled = denial && toolsRun === 0
+        const stalled = repo ? denial && toolsRun === 0 : false
         // Asking the user to paste repo code is a tool refusal too: force a self-read.
-        const selfRead = !nudge && asksUserForCode(reply)
+        const selfRead = repo ? !nudge && asksUserForCode(reply) : false
         const missingResearch = !nudge && !selfRead && needsResearch(reply, msgs, firstUserText)
         // The strongest fix: if it asked for specific repo files, read them itself and
         // feed the real contents back. Never bounce "send me file X" to the user.
@@ -798,7 +798,8 @@ export default {
     }
 
     const imageSearchReq = /\b(cari(?:in|kan)?|carikan|pilih(?:kan)?|gambar|foto|wallpaper|image|photo|picture|pinterest)\b/i.test(query)
-    const asksChatRecap = /\b(rekap|rangkuman|ringkas(?:in|kan)?|summari(?:ze|kan)?|summary)\b[\s\S]{0,50}\b(chat|obrolan|pesan|message)s?\b|\b(chat|obrolan|pesan|message)s?\b[\s\S]{0,30}\b(terakhir|last|terbaru|recent)\b/i.test(query)
+    const hasUrl = /https?:\/\/\S+/i.test(query)
+    const asksChatRecap = !hasUrl && /\b(rekap|rangkuman|ringkas(?:in|kan)?|summari(?:ze|kan)?|summary)\b[\s\S]{0,50}\b(chat|obrolan|pesan|message)s?\b|\b(chat|obrolan|pesan|message)s?\b[\s\S]{0,30}\b(terakhir|last|terbaru|recent)\b/i.test(query)
     if (asksChatRecap && !forced) {
       decision = { ...decision, intent: 'chat', reason: `${decision.reason} (chat recap from visible context)`, needs: { ...decision.needs, repo: false, web: false, bot: false, write: false } }
     }
