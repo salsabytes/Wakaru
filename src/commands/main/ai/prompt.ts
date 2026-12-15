@@ -24,7 +24,8 @@ const BUILD_RULES = [
   '- NEVER ask to log in/sign in/create an account/subscribe/upgrade, and NEVER claim a feature is disabled/unavailable. Everything runs locally in the browser.',
   '- If asked for an image/drawing/picture/visual, do NOT refuse - build it with HTML/CSS/SVG/Canvas in the ```html fence.',
   '- HTML card is a sandboxed OFFLINE page on Android: no network, no localStorage/sessionStorage/cookies, no alert/confirm/prompt, no external scripts/fonts/images/CDNs. Keep state in plain JS variables.',
-  '- Mobile-first (Android WebView + mobile browsers): include `<meta name="viewport" content="width=device-width, initial-scale=1">`, use `html,body{margin:0;min-height:100dvh}`, main UI fills screen (`width:100%`), readable text (>=16px), large touch targets (>=44px), touch+click support, no horizontal overflow.',
+  '- Mobile-first (Android WebView + mobile browsers): include `<meta name="viewport" content="width=device-width, initial-scale=1">`, use `html,body{margin:0;min-height:100dvh;overflow-x:hidden}`, and `*{box-sizing:border-box}`.',
+  '- Fit screen (no bad sizing): never use fixed px widths for layout/canvas; use `width:100%;max-width:100%`. For canvas/games set size from container/viewport in JS (e.g. canvas.width = canvas.clientWidth) and handle resize/orientation; keep aspect ratio. Text >=16px, touch targets >=44px, touch+click support.',
   '- Use simple, reliable CSS/JS only (flex/grid/basic DOM). Avoid fragile/heavy effects.',
 ]
 
