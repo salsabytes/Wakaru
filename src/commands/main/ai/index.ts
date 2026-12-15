@@ -798,6 +798,10 @@ export default {
     }
 
     const imageSearchReq = /\b(cari(?:in|kan)?|carikan|pilih(?:kan)?|gambar|foto|wallpaper|image|photo|picture|pinterest)\b/i.test(query)
+    const asksChatRecap = /\b(rekap|rangkuman|ringkas(?:in|kan)?|summari(?:ze|kan)?|summary)\b[\s\S]{0,50}\b(chat|obrolan|pesan|message)s?\b|\b(chat|obrolan|pesan|message)s?\b[\s\S]{0,30}\b(terakhir|last|terbaru|recent)\b/i.test(query)
+    if (asksChatRecap && !forced) {
+      decision = { ...decision, intent: 'chat', reason: `${decision.reason} (chat recap from visible context)`, needs: { ...decision.needs, repo: false, web: false, bot: false, write: false } }
+    }
     // Repo tools only when the task is actually about this repo/research.
     // Chat/build/bot_action should answer from context/commands, not code spelunking.
     const repoEnabled = ctx.isOwner && !imageSearchReq && (
@@ -808,7 +812,7 @@ export default {
     )
     const prevTask = getTask(histKey)
     const continuingRepoTask = !!(prevTask && prevTask.status === 'active' && isActiveRepoTask(histKey))
-    if (continuingRepoTask && !TOPIC_BREAK.test(query) && !forced) {
+    if (continuingRepoTask && !TOPIC_BREAK.test(query) && !forced && !asksChatRecap) {
       const q = query.trim()
       const explicitBotTarget = /\b(stiker|sticker|download|unduh|ytmp3|ytmp4|play\b|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|upscale|brat|toimg|toaudio|menu|wiki|ping)\b/i.test(q)
       const follow =
@@ -826,7 +830,7 @@ export default {
     const priorWantsWrite = !!prevTask && (prevTask.needsWrite || wantsCodeChange(prevTask.goal))
     const resumeWord =
       /\b(lanjut(?:in|kan)?|continue|terus(?:in|kan)?|belum (?:selesai|jadi|kelar|beres)|masih (?:error|gagal|salah|belum)|gagal|error lagi|fix lagi|cek lagi|benerin lagi|kerjakan)\b/i
-    const resumingTask = !forced && !TOPIC_BREAK.test(query) && priorWantsWrite && isRecentRepoTask(histKey) && resumeWord.test(query)
+    const resumingTask = !forced && !TOPIC_BREAK.test(query) && !asksChatRecap && priorWantsWrite && isRecentRepoTask(histKey) && resumeWord.test(query)
     if (resumingTask) {
       decision = { ...decision, intent: 'repo_edit', reason: `${decision.reason} (resume unfinished repo write)`, needs: { ...decision.needs, repo: true, write: true, bot: false } }
     }
