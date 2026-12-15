@@ -742,8 +742,12 @@ export default {
     const histKey = `${ctx.chat}:${ctx.sender}`
 
     const mediaAge = pendingAiFilesAge(histKey)
-    const wantsMedia = asksAboutMedia(query) || (mediaAge !== undefined && mediaAge < 3 * 60_000)
-    const pendingFiles = directFiles.length || !wantsMedia ? [] : getPendingAiFiles(histKey)
+    // Only pull pending media when the user is actually asking about media.
+    // Age alone is too sticky and hijacks unrelated requests (e.g. chat recap).
+    const wantsMedia = asksAboutMedia(query)
+    const pendingFiles = directFiles.length
+      ? []
+      : (wantsMedia || (!query.trim() && mediaAge !== undefined && mediaAge < 3 * 60_000) ? getPendingAiFiles(histKey) : [])
     const { attach: files, inline } = splitTextFiles([...pendingFiles, ...directFiles].slice(-MAX_AI_FILES))
     if (!query && (files.length || inline.length)) query = 'Tolong analisis file ini.'
     if (!query) return ctx.reply(await tx('aiUsage', { prefix: ctx.prefix }))
