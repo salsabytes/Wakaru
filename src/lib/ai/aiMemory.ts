@@ -190,7 +190,7 @@ export function handleMemoryIntent(key: string, text: string): 'remembered' | 'f
   const t = String(text || '').trim()
   if (!t) return null
 
-  if (/\b(reset|clear)\s+(konteks|context|chat|obrolan|percakapan|topik)\b|\b(lupa(?:kan)?|hapus|reset)\s+(konteks|context|obrolan|percakapan|topik)(\s+ini)?\b|\btopik\s+baru\b|\bmulai\s+ulang(\s+obrolan)?\b|\bnew\s+topic\b/i.test(t)) {
+  if (/\b(reset|clear)\s+(konteks|context|chat|obrolan|percakapan|topik|sesi)\b|\b(lupa(?:kan)?|hapus|reset|bersih(?:kan)?)\s+(konteks|context|obrolan|percakapan|topik|sesi)(\s+ini)?\b|\b(topik|obrolan)\s+baru\b|\bganti\s+topik\b|\bmulai\s+ulang(\s+obrolan)?\b|\bnew\s+(topic|chat|session)\b|\bfresh\s+start\b/i.test(t)) {
     return 'reset'
   }
 

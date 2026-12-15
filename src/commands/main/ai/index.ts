@@ -761,6 +761,7 @@ export default {
         clearAiHistory(histKey)
         clearTask(histKey)
         clearHandoff(histKey)
+        clearPendingAiFiles(histKey)
         return ctx.reply('Oke, konteks obrolan AI di chat ini aku reset ya. Mulai topik baru.')
       }
       return ctx.reply(memIntent === 'forgot' ? 'Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.' : 'Oke, aku ingat itu ya.')
@@ -816,12 +817,21 @@ export default {
     let recapSinceMs: number | undefined
     if (asksChatRecap) {
       const q = query.toLowerCase()
+      const now = Date.now()
       if (/\bhari ini\b|\btoday\b/.test(q)) {
         const d = new Date(); d.setHours(0, 0, 0, 0); recapSinceMs = d.getTime()
+      } else if (/\bkemarin\b|\byesterday\b/.test(q)) {
+        const d = new Date(); d.setDate(d.getDate() - 1); d.setHours(0, 0, 0, 0); recapSinceMs = d.getTime()
       } else {
-        const m = q.match(/\bsejak\s+jam\s+(\d{1,2})(?:[:.](\d{2}))?\b/)
-        if (m) {
-          const d = new Date(); d.setHours(Number(m[1]) || 0, Number(m[2] || 0), 0, 0); recapSinceMs = d.getTime()
+        const since = q.match(/\bsejak\s+jam\s+(\d{1,2})(?:[:.](\d{2}))?\b/)
+        const rel = q.match(/\b(\d{1,3})\s*(menit|minute|jam|hour)\s+terakhir\b|\blast\s+(\d{1,3})\s*(minutes?|hours?)\b/)
+        if (since) {
+          const d = new Date(); d.setHours(Number(since[1]) || 0, Number(since[2] || 0), 0, 0); recapSinceMs = d.getTime()
+        } else if (rel) {
+          const n = Number(rel[1] || rel[3] || 0)
+          const unit = (rel[2] || rel[4] || '').toLowerCase()
+          const ms = /menit|minute/.test(unit) ? n * 60_000 : n * 3_600_000
+          if (n > 0) recapSinceMs = now - ms
         }
       }
     }
