@@ -12,6 +12,8 @@ const TEXT_MAX = 220
 const LIST_MAX = 6
 
 export const MEMORY_MAX_KEYS = 2000
+// Active task/handoff fields decay; durable details/summary remain.
+export const ACTIVE_HANDOFF_TTL_MS = 45 * 60 * 1000
 
 type Mem = {
   // Compaction (structured handoff).
@@ -106,7 +108,16 @@ const load = (): void => {
 load()
 register('ai-memory.json', () => Object.fromEntries(mem.entries()))
 
-export const getMemory = (key: string): Mem => mem.get(key) ?? empty()
+const decayHandoff = (m: Mem, now = Date.now()): Mem => {
+  if (!m.updatedAt) return m
+  if (now - m.updatedAt <= ACTIVE_HANDOFF_TTL_MS) return m
+  // Keep durable details/summary/facts; drop stale active-task handoff.
+  if (!m.objective && !m.workState && !m.completed.length && !m.active && !m.blocked && !m.nextMove && !m.relevantFiles.length) return m
+  return { ...m, objective: '', workState: '', completed: [], active: '', blocked: '', nextMove: '', relevantFiles: [] }
+}
+
+// Decayed view: stale active-task handoff is hidden, durable details remain.
+export const getMemory = (key: string): Mem => decayHandoff(mem.get(key) ?? empty())
 
 export function addFacts(key: string, facts: string[]): void {
   const cur = { ...getMemory(key), details: [...getMemory(key).details] }

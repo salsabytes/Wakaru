@@ -46,6 +46,54 @@ export const CONTINUE_HINT =
   /\b(stylenya|style|desain(?:nya)?|design|warnanya|warna|tampilan(?:nya)?|layout|ui|font|teksnya|judulnya|posisi(?:nya)?|geser|jangan gitu|gitu ja|kayak tadi|yang tadi|edit ulang|ulang(?:i|in)?|revisi|kurang pas|belum pas|masih salah|terlalu|agak|sedikit|tambahin|kurangin|coba|cobain|tes|test|preview|demo|jalanin|run)\b/i
 const BOT_ACTION_HINT = /\b(sticker|stiker|download|unduh|ytmp3|ytmp4|play|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|twitter|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|hd\b|upscale|brat|toimg|toaudio|menu|wiki)\b/i
 
+const URL_RE = /https?:\/\/\S+/i
+const CHAT_MSG_WORD = /\b(?:chat|obrolan|pesan|messages?|chats?)\b/i
+const CHAT_RECAP_WORD = /\b(?:rekap(?:in|kan)?|rangkuman|rangkum(?:in|kan)?|ringkas(?:in|kan)?|summari(?:ze|kan)?|summary|riwayat)\b/i
+const CHAT_LAST_WORD = /\b(?:terakhir|last|terbaru|recent|sebelumnya)\b/i
+
+export const extractChatRecapCount = (text: string): number | null => {
+  const raw = String(text ?? '')
+  if (!CHAT_MSG_WORD.test(raw)) return null
+  if (!CHAT_RECAP_WORD.test(raw) && !CHAT_LAST_WORD.test(raw)) return null
+  const m =
+    raw.match(/\b(?:rekap(?:in|kan)?|rangkuman|rangkum(?:in|kan)?|ringkas(?:in|kan)?|summari(?:ze|kan)?|summary|riwayat)\s+(\d{1,3})\b/i) ||
+    raw.match(/\b(\d{1,3})\s+(?:chat|obrolan|pesan|messages?|chats?)\b/i) ||
+    raw.match(/\b(?:last|terakhir|terbaru|recent)\s+(\d{1,3})\b/i) ||
+    raw.match(/\b(?:chat|obrolan|pesan|messages?|chats?)\s+(?:terakhir|last|terbaru|recent)\s+(\d{1,3})\b/i)
+  if (!m) return null
+  const n = parseInt(m[1], 10)
+  if (!Number.isFinite(n) || n < 1) return null
+  return Math.min(50, Math.max(1, n))
+}
+
+export const isChatRecapRequest = (text: string): boolean => {
+  const raw = String(text ?? '')
+  if (URL_RE.test(raw)) return false
+  if (extractChatRecapCount(raw) != null) return true
+  if (!CHAT_MSG_WORD.test(raw)) return false
+  return CHAT_RECAP_WORD.test(raw) || CHAT_LAST_WORD.test(raw)
+}
+
+const URL_ACTION_WORD =
+  /\b(?:rangkum(?:in|kan)?|ringkas(?:in|kan)?|summari(?:ze|kan)?|summary|jelas(?:in|kan)?|explain|baca(?:in|kan)?|read|cek|check|periksa|lihat(?:in|kan)?|liat(?:in|kan)?|tonton|review|ulas|analis(?:is|a)?|analyze|analyse|ambil(?:in|kan)?|fetch|telusur(?:i)?|cari\s*tahu|apa\s+isi|isinya|tentang\s+apa|bahas|artiin|artikan|translate|terjemah(?:kan|in)?)\b/i
+
+export const isUrlResearchRequest = (text: string): boolean => {
+  const raw = String(text ?? '')
+  if (!URL_RE.test(raw)) return false
+  return URL_ACTION_WORD.test(raw)
+}
+
+const IMAGE_NOUN = /\b(?:gambar|foto|wallpaper|image|photo|picture|pict|pinterest|ilustrasi|logo|icon|ikon)\b/i
+const IMAGE_ACTION =
+  /\b(?:cari(?:in|kan)?|carikan|pilih(?:in|kan)?|minta|kasih|beri(?:kan)?|kirimin?|kirim(?:in|kan)?|tampilin|tampilkan|send|find|search|show|get|buat(?:in|kan)?|bikin(?:in|kan)?|generate|draw|gambar(?:in|kan)?|lukis|design|desain|bikinin|buatin)\b/i
+
+export const isImageRequest = (text: string): boolean => {
+  const raw = String(text ?? '')
+  if (!IMAGE_NOUN.test(raw)) return false
+  if (/\b(?:wallpaper|pinterest)\b/i.test(raw)) return true
+  return IMAGE_ACTION.test(raw)
+}
+
 export const isStandaloneBuild = (text: string): boolean => STANDALONE_BUILD.test(String(text ?? ''))
 
 // Manual override: "@repo <task>" or "@chat <msg>" (owner only).

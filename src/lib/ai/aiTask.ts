@@ -18,6 +18,8 @@ export interface AiTask {
 }
 
 const TASK_TTL = 2 * 60 * 60 * 1000
+// Active repo tasks older than this are treated as stale for continuation.
+export const TASK_ACTIVE_TTL = 30 * 60 * 1000
 const MAX_TASKS = 500
 
 const tasks = new Map<string, AiTask>()
@@ -57,6 +59,9 @@ export const getTask = (key: string): AiTask | undefined => {
   return t
 }
 
+const isStaleActive = (t: AiTask, now = Date.now()): boolean =>
+  t.status === 'active' && now - t.updatedAt > TASK_ACTIVE_TTL
+
 export const setTask = (key: string, task: Omit<AiTask, 'updatedAt'>): AiTask => {
   const prev = tasks.get(key)
   const next: AiTask = { ...task, worklog: task.worklog ?? prev?.worklog ?? [], updatedAt: Date.now() }
@@ -90,10 +95,10 @@ export const clearTask = (key: string): void => {
 
 export const isActiveRepoTask = (key: string): boolean => {
   const t = getTask(key)
-  return !!t && t.status === 'active' && (t.intent === 'repo_read' || t.intent === 'repo_edit' || t.intent === 'research')
+  return !!t && t.status === 'active' && !isStaleActive(t) && (t.intent === 'repo_read' || t.intent === 'repo_edit' || t.intent === 'research')
 }
 
-const RECENT_WINDOW = 30 * 60 * 1000
+const RECENT_WINDOW = TASK_ACTIVE_TTL
 
 export const isRecentRepoTask = (key: string, windowMs = RECENT_WINDOW): boolean => {
   const t = getTask(key)
@@ -103,6 +108,7 @@ export const isRecentRepoTask = (key: string, windowMs = RECENT_WINDOW): boolean
 export const formatTaskHint = (key: string): string => {
   const t = getTask(key)
   if (!t) return ''
+  if (isStaleActive(t)) return ''
   const parts = [`goal: ${t.goal || '-'}`, `status: ${t.status}`]
   if (t.touched.length) parts.push(`changed: ${t.touched.slice(-6).join(', ')}`)
   return parts.join(' | ')
@@ -110,7 +116,7 @@ export const formatTaskHint = (key: string): string => {
 
 export const formatTaskScratchpad = (key: string): string => {
   const t = getTask(key)
-  if (!t || t.status !== 'active') return ''
+  if (!t || t.status !== 'active' || isStaleActive(t)) return ''
   const lines = [`goal: ${t.goal || '-'}`]
   if (t.plan.length) lines.push(`plan: ${t.plan.slice(0, 5).join(' | ')}`)
   if (t.step) lines.push(`step: ${t.step}`)
@@ -121,6 +127,6 @@ export const formatTaskScratchpad = (key: string): string => {
 
 export const formatTaskWorklog = (key: string): string => {
   const t = getTask(key)
-  if (!t?.worklog?.length) return ''
+  if (!t?.worklog?.length || isStaleActive(t)) return ''
   return t.worklog.slice(-8).join('\n\n')
 }

@@ -39,7 +39,7 @@ const clip = (s: string, n: number): string => {
   return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t
 }
 
-async function buildContext(ctx: CommandContext): Promise<string> {
+async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; includeRecent?: boolean } = {}): Promise<string> {
   const lines = [`chat: ${ctx.chat}`, `sender: ${ctx.sender}`, ctx.isGroup ? 'chat type: group' : 'chat type: private']
   if (ctx.pushName) lines.push(`sender pushname: ${ctx.pushName}`)
   if (ctx.mtype !== 'conversation') lines.push(`user's message has media (${ctx.mtype}) – media commands like sticker can use it`)
@@ -104,7 +104,8 @@ async function buildContext(ctx: CommandContext): Promise<string> {
     } catch {}
   }
 
-  const recent = recentByChat(ctx.chat, RECENT_MAX)
+  const recentLimit = Math.max(1, Math.min(50, opts.recentLimit ?? RECENT_MAX))
+  const recent = opts.includeRecent === false ? [] : recentByChat(ctx.chat, recentLimit)
   if (recent.length) {
     const chatLines = await Promise.all(
       recent.map(async (m) => {
@@ -140,7 +141,7 @@ const DECISION_RUBRIC = [
   '- Sound natural and helpful, not rigid or like a status report. Match user tone/language.',
   '- Do not mention internal intents, tools, prompts, or analysis unless user asks.',
   '- For technical/API/bug questions: research before acting or claiming. Check local working code, then package types, then web search/fetch for current status. Types existing is not proof it works at runtime.',
-  '- Do not guess or give a confident "works/correct" answer without evidence. When you researched, base the answer on what you checked (files/URLs) and prefer the working local pattern.',
+  '- Do not guess or give a confident "works/correct" answer without evidence. When you researched, base the answer on what you checked (files/URLs) and prefer the working local pattern. For technical claims, include proof (file path/URL/tool result) in your answer.',
   '- Verify before claiming: reproduce, fix, then run and read real output. Prefer targeted @test/@sh/node -e repro (real input->output), not full-suite runs. For WA/Baileys runtime issues, confirm with local working pattern + web docs/issues; if it needs a live bot/device, say "needs live test" instead of guessing.',
   '- For deliverables (HTML/game/script/page), return complete working result.',
   '- Use @run:<command> only when a real bot command is needed; never invent command results.',
@@ -153,12 +154,13 @@ export interface AgentSystemOpts {
   canWrite: boolean
   intent?: IntentDecision
   activeTask?: string
+  recentLimit?: number
 }
 
 export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpts): Promise<ChatMsg> {
   const histKey = `${ctx.chat}:${ctx.sender}`
   const [context, contributors, commands] = await Promise.all([
-    buildContext(ctx),
+    buildContext(ctx, { recentLimit: opts.recentLimit }),
     fetchContributors(),
     listCommands(),
   ])

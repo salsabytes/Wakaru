@@ -12,7 +12,7 @@ import { sendRichParts } from '../../../lib/wa/richmsg.ts'
 import { clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
 import { handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
-import { CONTINUE_HINT, intentToMode, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
+import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest, isImageRequest, isUrlResearchRequest, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
 import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
@@ -801,11 +801,14 @@ export default {
       return ctx.reply(decision.clarify || 'Maksud kamu soal repo/kode Wakaru ini, atau hal lain? Balas pakai `@repo ...` atau `@chat ...` ya.')
     }
 
-    const imageSearchReq = /\b(cari(?:in|kan)?|carikan|pilih(?:kan)?|gambar|foto|wallpaper|image|photo|picture|pinterest)\b/i.test(query)
-    const hasUrl = /https?:\/\/\S+/i.test(query)
-    const asksChatRecap = !hasUrl && /\b(rekap|rangkuman|ringkas(?:in|kan)?|summari(?:ze|kan)?|summary)\b[\s\S]{0,50}\b(chat|obrolan|pesan|message)s?\b|\b(chat|obrolan|pesan|message)s?\b[\s\S]{0,30}\b(terakhir|last|terbaru|recent)\b/i.test(query)
+    const imageSearchReq = isImageRequest(query)
+    const recapCount = extractChatRecapCount(query)
+    const asksChatRecap = isChatRecapRequest(query)
+    const wantsUrlResearch = isUrlResearchRequest(query)
     if (asksChatRecap && !forced) {
       decision = { ...decision, intent: 'chat', reason: `${decision.reason} (chat recap from visible context)`, needs: { ...decision.needs, repo: false, web: false, bot: false, write: false } }
+    } else if (wantsUrlResearch && !forced && decision.intent !== 'repo_edit' && decision.intent !== 'repo_read') {
+      decision = { ...decision, intent: 'research', reason: `${decision.reason} (url research)`, needs: { ...decision.needs, repo: false, web: true, bot: false, write: false } }
     }
     // Repo tools only when the task is actually about this repo/research.
     // Chat/build/bot_action should answer from context/commands, not code spelunking.
@@ -899,7 +902,8 @@ export default {
       : ''
     const modelText = normalizedHint ? `${userText}${normalizedHint}` : userText
     try {
-      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined })
+      const recentLimit = asksChatRecap ? Math.max(25, recapCount ?? 25) : (decision.intent === 'bot_action' || decision.intent === 'chat' ? 12 : 25)
+      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit })
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
         system,
