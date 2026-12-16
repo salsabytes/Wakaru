@@ -1,6 +1,5 @@
 import { downloadYouTube } from './youtube-dl.ts'
-import { oversizedDoc, requireUrl, asDoc } from '../wa/media.ts'
-import { videoPlayability } from '../wa/sender.ts'
+import { oversizedDoc, requireUrl } from '../wa/media.ts'
 import { tx } from '../lang.ts'
 import { logger } from '../logger.ts'
 import { scraperErrorKey } from './scrapers/errors.ts'
@@ -29,11 +28,8 @@ export function makeDownloader(o: {
           await ctx.sendDocument(doc.buf, doc.name, doc.mime)
         } else if (o.mode === 'audio') {
           await ctx.sendAudio(r.buf, r.title)
-        } else if (videoPlayability(r.buf) === 'heavy') {
-          // WA can't play heavy videos inline, so send as a file.
-          const d = asDoc(media)
-          await ctx.sendDocument(d.buf, d.name, d.mime)
         } else {
+          // under the WA inline limit it goes straight as a video message
           await ctx.sendVideo(r.buf, r.title)
         }
       } catch (e) {
