@@ -126,32 +126,39 @@ export async function downloadSpotify(rawUrl: string): Promise<{ media: { type: 
   if (!/^https?:\/\//i.test(rawUrl)) {
     const query = rawUrl.trim()
     if (!query) throw new Error('spotify: empty query')
-    // Search Spotify via wudysoft first, then download the track directly.
+    // Fast lane: YouTube search. Fallback: wudysoft Spotify search + download.
     try {
-      const hit = await wudysoftSearch(query)
-      if (hit) {
-        const got = await wudysoftTrack(hit.url)
-        return { media: [{ type: 'audio', buf: got.buf }], title: got.title }
+      const results = await searchYouTube(query)
+      const first = results[0]
+      if (!first) throw new Error(`spotify: no YouTube match for "${query}"`)
+      const got = await downloadYouTube(`https://youtu.be/${first.id}`, 'audio')
+      return { media: [{ type: 'audio', buf: got.buf }], title: first.title || got.title || query }
+    } catch (fastErr) {
+      try {
+        const hit = await wudysoftSearch(query)
+        if (hit) {
+          const got = await wudysoftTrack(hit.url)
+          return { media: [{ type: 'audio', buf: got.buf }], title: got.title }
+        }
+      } catch {
+        // rethrow the fast-lane error below
       }
-    } catch {
-      // fall back to YouTube search below
+      throw fastErr
     }
-    const results = await searchYouTube(query)
-    const first = results[0]
-    if (!first) throw new Error(`spotify: no YouTube match for "${query}"`)
-    const got = await downloadYouTube(`https://youtu.be/${first.id}`, 'audio')
-    return { media: [{ type: 'audio', buf: got.buf }], title: first.title || got.title || query }
   }
   const meta = await spotifyMeta(rawUrl)
   if (meta.kind === 'track') {
     try {
-      const got = await wudysoftTrack(rawUrl)
-      return { media: [{ type: 'audio', buf: got.buf }], title: got.title || `${meta.title} by ${meta.artist}` }
-    } catch {
-      // fall back to the YouTube match
+      const buf = await trackAudio(meta.title, meta.artist)
+      return { media: [{ type: 'audio', buf }], title: `${meta.title} by ${meta.artist}` }
+    } catch (fastErr) {
+      try {
+        const got = await wudysoftTrack(rawUrl)
+        return { media: [{ type: 'audio', buf: got.buf }], title: got.title || `${meta.title} by ${meta.artist}` }
+      } catch {
+        throw fastErr
+      }
     }
-    const buf = await trackAudio(meta.title, meta.artist)
-    return { media: [{ type: 'audio', buf }], title: `${meta.title} by ${meta.artist}` }
   }
   // album: sequential (RAM-friendly), skip tracks that fail so one miss doesn't kill the album
   const media: { type: 'audio'; buf: Buffer }[] = []
