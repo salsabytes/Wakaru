@@ -171,7 +171,9 @@ export async function handlePlayPick(
     return true
   }
   if (!dropPlay(m.chat, sender)) return true
-  await send.react('⏳', msg.key).catch(() => {})
+  await send.text(await tx('processing'))
+  void send.react('⏳', msg.key).catch(() => {})
+  const t0 = Date.now()
   try {
     await withSlot(async () => {
       const media = await downloadYouTube(`https://youtu.be/${hit.id}`, mode)
@@ -180,7 +182,8 @@ export async function handlePlayPick(
       else if (mode === 'audio') await send.audio(media.buf)
       else await send.video(media.buf, hit.title)
     })
-    await send.react('✅', msg.key).catch(() => {})
+    logger.info(`play ${mode} ${hit.id} sent in ${Date.now() - t0}ms`)
+    void send.react('✅', msg.key).catch(() => {})
   } catch (err) {
     logger.error('play download error:', err)
     prunePending()
