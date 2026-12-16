@@ -74,8 +74,10 @@ export const asDoc = (m: OutMedia): { buf: Buffer; name: string; mime: string } 
   const base = (m.caption ?? m.type).replace(/[^\w\- ]+/g, '').trim().slice(0, 60) || m.type
   // audio may be progressive m4a (ftyp) or legacy mp3 — sniff, don't assume
   const mp4 = m.type === 'audio' && m.buf.subarray(4, 8).toString() === 'ftyp'
-  const mime = m.type === 'video' ? 'video/mp4' : m.type === 'audio' ? (mp4 ? 'audio/mp4' : 'audio/mpeg') : 'image/jpeg'
-  const ext = m.type === 'video' ? 'mp4' : m.type === 'audio' ? (mp4 ? 'm4a' : 'mp3') : 'jpg'
+  // some downloads are actually webm; label it right so the file opens
+  const webm = m.type === 'video' && m.buf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+  const mime = m.type === 'video' ? (webm ? 'video/webm' : 'video/mp4') : m.type === 'audio' ? (mp4 ? 'audio/mp4' : 'audio/mpeg') : 'image/jpeg'
+  const ext = m.type === 'video' ? (webm ? 'webm' : 'mp4') : m.type === 'audio' ? (mp4 ? 'm4a' : 'mp3') : 'jpg'
   return { buf: m.buf, name: `${base}.${ext}`, mime }
 }
 

@@ -23,6 +23,8 @@ const AUDIO_BIN = join(
 // if WA's actual limit gets mapped (needs H.264 encoder, not worth it yet).
 export const videoPlayability = (buf: Buffer): 'ok' | 'heavy' => {
   try {
+    // WebM/MKV (EBML) never plays inline in WA.
+    if (buf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) return 'heavy'
     let off = 0
     let moov: Buffer | undefined
     while (off + 8 <= buf.length) {
@@ -38,6 +40,7 @@ export const videoPlayability = (buf: Buffer): 'ok' | 'heavy' => {
     }
     if (!moov) return 'ok'
     if (moov.includes(Buffer.from('hvc1')) || moov.includes(Buffer.from('hev1'))) return 'heavy'
+    if (moov.includes(Buffer.from('av01')) || moov.includes(Buffer.from('vp09'))) return 'heavy'
     const tag = Buffer.from('avcC')
     let i = moov.indexOf(tag)
     while (i > 0) {

@@ -45,12 +45,21 @@ const videoIdOf = (rawUrl: string): string | undefined => {
 const CACHE_DIR = join(import.meta.dirname, '..', '..', '..', 'bin', 'cache')
 const CACHE_MAX = 150 * 1024 * 1024
 
+// WebM/MKV (EBML magic) — not an mp4, so never serve/cache it as .mp4
+const isWebM = (buf: Buffer): boolean =>
+  buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3
+
 const cacheGet = async (vid: string, ext: 'mp3' | 'm4a' | 'mp4'): Promise<{ buf: Buffer; title: string } | null> => {
   try {
     const [buf, title] = await Promise.all([
       readFile(join(CACHE_DIR, `${vid}.${ext}`)),
       readFile(join(CACHE_DIR, `${vid}.${ext}.title`), 'utf8'),
     ])
+    if (ext === 'mp4' && isWebM(buf)) {
+      await rm(join(CACHE_DIR, `${vid}.${ext}`), { force: true })
+      await rm(join(CACHE_DIR, `${vid}.${ext}.title`), { force: true })
+      return null
+    }
     return { buf, title }
   } catch {
     return null
@@ -58,6 +67,7 @@ const cacheGet = async (vid: string, ext: 'mp3' | 'm4a' | 'mp4'): Promise<{ buf:
 }
 
 const cachePut = async (vid: string, ext: 'mp3' | 'm4a' | 'mp4', buf: Buffer, title: string) => {
+  if (ext === 'mp4' && isWebM(buf)) return
   await mkdir(CACHE_DIR, { recursive: true })
   // over cap → wipe all (no LRU, cache is just a nicety)
   try {
