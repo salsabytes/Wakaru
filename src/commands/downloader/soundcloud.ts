@@ -15,7 +15,7 @@ export default {
     try {
       // API-based download; the local scraper is no longer used here.
       const { buf, title } = await wakafy.file(
-        '/v1/media/soundcloud',
+        '/v1/ext/salsabytes/soundcloud',
         { url },
         { strip: /\.(mp3|m4a|mp4|webm|opus)$/i },
       )
