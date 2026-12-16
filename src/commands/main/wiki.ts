@@ -10,7 +10,7 @@ export default {
   run: async (ctx: CommandContext) => {
     const q = ctx.text.trim()
     if (!q) return ctx.reply(await tx('wikiUsage', { prefix: ctx.prefix }))
-    await ctx.react('⏳')
+    await ctx.react('⏳').catch(() => {})
     try {
       const r = await searchWiki(q, language())
       if (!r) return ctx.reply(await tx('wikiNotFound', { query: q }))
