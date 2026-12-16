@@ -5,7 +5,7 @@ import { searchYouTube } from './youtube.ts'
 // Spotify is DRM — the full track can't be scraped. We read public metadata (title +
 // artist) from the embed page, then find the same song on YouTube and download that.
 const idOf = (rawUrl: string, kind: 'track' | 'album'): string | undefined =>
-  rawUrl.match(new RegExp(`open\\.spotify\\.com\\/${kind}\\/([A-Za-z0-9]{22})`))?.[1]
+  rawUrl.match(new RegExp(`open\\.spotify\\.com\\/(?:intl-[a-z-]+\\/)?${kind}\\/([A-Za-z0-9]{22})`))?.[1]
 
 export type SpotifyMeta =
   | { kind: 'track'; title: string; artist: string }
@@ -60,12 +60,82 @@ const trackAudio = async (title: string, artist: string): Promise<Buffer> => {
   return got.buf
 }
 
+const WUDYSOFT = 'https://wudysoft.my.id'
+const WUDYSOFT_DL_VERSIONS = [6, 4, 8] as const
+
+const wudysoftGet = async (path: string): Promise<any> => {
+  const res = await fetch(`${WUDYSOFT}${path}`, {
+    headers: { 'User-Agent': UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!res.ok) throw new Error(`spotify: wudysoft http ${res.status}`)
+  return res.json().catch(() => null)
+}
+
+export const parseWudysoftSpotifySearch = (j: any): { url: string; title: string; artist: string } | null => {
+  const items = j?.data?.tracks?.items
+  if (!Array.isArray(items)) return null
+  for (const t of items) {
+    const id = typeof t?.id === 'string' && /^[A-Za-z0-9]{22}$/.test(t.id) ? t.id : ''
+    const url = t?.external_urls?.spotify || (id ? `https://open.spotify.com/track/${id}` : '')
+    const title = String(t?.name ?? '').trim()
+    const artist = Array.isArray(t?.artists)
+      ? t.artists.map((a: any) => String(a?.name ?? '').trim()).filter(Boolean).join(', ')
+      : ''
+    if (url && title) return { url, title, artist }
+  }
+  return null
+}
+
+const wudysoftSearch = async (query: string) =>
+  parseWudysoftSpotifySearch(
+    await wudysoftGet(`/api/search/spotify/v3?action=search&q=${encodeURIComponent(query)}`),
+  )
+
+const wudysoftTrack = async (rawUrl: string): Promise<{ buf: Buffer; title: string }> => {
+  const id = rawUrl.match(/track\/([A-Za-z0-9]{22})/)?.[1]
+  const url = id ? `https://open.spotify.com/track/${id}` : rawUrl
+  let lastErr: unknown
+  for (const version of WUDYSOFT_DL_VERSIONS) {
+    try {
+      const j = await wudysoftGet(`/api/download/spotify/v${version}?url=${encodeURIComponent(url)}`)
+      const dl = j?.downloadUrl || j?.download?.audio
+      if (!dl) throw new Error(j?.error || 'no download url')
+      const res = await fetch(dl, {
+        headers: { 'User-Agent': UA, Referer: `${WUDYSOFT}/` },
+        signal: AbortSignal.timeout(60_000),
+      })
+      if (!res.ok) throw new Error(`spotify: wudysoft audio http ${res.status}`)
+      const buf = Buffer.from(await res.arrayBuffer())
+      const ct = (res.headers.get('content-type') || '').toLowerCase()
+      const head = buf.subarray(0, 15).toString('utf8').toLowerCase()
+      if (!buf.length || ct.includes('text/html') || head.startsWith('<!doctype') || head.startsWith('<html')) {
+        throw new Error('spotify: wudysoft returned non-audio')
+      }
+      const title = String(j?.title ?? '').trim()
+      const artist = String(j?.artist ?? '').trim()
+      return { buf, title: title ? `${title}${artist ? ` by ${artist}` : ''}` : url }
+    } catch (err) {
+      lastErr = err
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('spotify: wudysoft download failed')
+}
+
 export async function downloadSpotify(rawUrl: string): Promise<{ media: { type: 'audio'; buf: Buffer }[]; title: string }> {
-  // Spotify search needs a logged-in/JS token; query input goes straight to
-  // YouTube, which is where the audio comes from anyway.
   if (!/^https?:\/\//i.test(rawUrl)) {
     const query = rawUrl.trim()
     if (!query) throw new Error('spotify: empty query')
+    // Search Spotify via wudysoft first, then download the track directly.
+    try {
+      const hit = await wudysoftSearch(query)
+      if (hit) {
+        const got = await wudysoftTrack(hit.url)
+        return { media: [{ type: 'audio', buf: got.buf }], title: got.title }
+      }
+    } catch {
+      // fall back to YouTube search below
+    }
     const results = await searchYouTube(query)
     const first = results[0]
     if (!first) throw new Error(`spotify: no YouTube match for "${query}"`)
@@ -74,6 +144,12 @@ export async function downloadSpotify(rawUrl: string): Promise<{ media: { type: 
   }
   const meta = await spotifyMeta(rawUrl)
   if (meta.kind === 'track') {
+    try {
+      const got = await wudysoftTrack(rawUrl)
+      return { media: [{ type: 'audio', buf: got.buf }], title: got.title || `${meta.title} by ${meta.artist}` }
+    } catch {
+      // fall back to the YouTube match
+    }
     const buf = await trackAudio(meta.title, meta.artist)
     return { media: [{ type: 'audio', buf }], title: `${meta.title} by ${meta.artist}` }
   }
@@ -119,6 +195,13 @@ if (process.env.SPOTIFY_SELFTEST) {
   if (track?.title !== 'Never Gonna Give You Up' || track?.artists?.[0]?.name !== 'Rick Astley') {
     throw new Error('next-data walk fail')
   }
+  const hit = parseWudysoftSpotifySearch({
+    data: { tracks: { items: [{ id: '4uLU6hMCjMI75M1A2tKUQC', name: 'Never Gonna Give You Up', artists: [{ name: 'Rick Astley' }] }] } },
+  })
+  if (hit?.url !== 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' || hit.artist !== 'Rick Astley') {
+    throw new Error('wudysoft search parse fail')
+  }
+  if (parseWudysoftSpotifySearch({ status: 'error' })) throw new Error('wudysoft empty parse fail')
   console.log('spotify self-check ok')
   process.exit(0)
 }
