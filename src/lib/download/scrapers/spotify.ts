@@ -61,6 +61,17 @@ const trackAudio = async (title: string, artist: string): Promise<Buffer> => {
 }
 
 export async function downloadSpotify(rawUrl: string): Promise<{ media: { type: 'audio'; buf: Buffer }[]; title: string }> {
+  // Spotify search needs a logged-in/JS token; query input goes straight to
+  // YouTube, which is where the audio comes from anyway.
+  if (!/^https?:\/\//i.test(rawUrl)) {
+    const query = rawUrl.trim()
+    if (!query) throw new Error('spotify: empty query')
+    const results = await searchYouTube(query)
+    const first = results[0]
+    if (!first) throw new Error(`spotify: no YouTube match for "${query}"`)
+    const got = await downloadYouTube(`https://youtu.be/${first.id}`, 'audio')
+    return { media: [{ type: 'audio', buf: got.buf }], title: first.title || got.title || query }
+  }
   const meta = await spotifyMeta(rawUrl)
   if (meta.kind === 'track') {
     const buf = await trackAudio(meta.title, meta.artist)
