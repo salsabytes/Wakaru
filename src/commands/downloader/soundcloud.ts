@@ -6,11 +6,11 @@ import { logger } from '../../lib/logger.ts'
 
 export default {
   name: 'soundcloud',
-  desc: 'download SoundCloud track',
+  desc: 'download SoundCloud track from a link or search query',
   aliases: ['sc'],
   cooldown: 5,
   run: async (ctx: CommandContext) => {
-    const url = await requireUrl(ctx, 'soundcloud', '<soundcloud link>')
+    const url = await requireUrl(ctx, 'soundcloud', '<soundcloud link | query>')
     if (!url) return
     try {
       // API-based download; the local scraper is no longer used here.
