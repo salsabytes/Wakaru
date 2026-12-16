@@ -63,11 +63,6 @@ export const wakafy = {
     return { Authorization: `Bearer ${this.key}`, 'User-Agent': UA }
   },
 
-  // path to a community ext crate: fixed /v1/ext prefix, author username, crate id
-  ext(author: string, crate: string): string {
-    return `/v1/ext/${encodeURIComponent(author)}/${encodeURIComponent(crate)}`
-  },
-
   error(status: number, snippet: string): Error {
     // Server errors arrive as {"error": "..."}.
     // Unwrap it so humans see the message, not raw JSON/HTML.
