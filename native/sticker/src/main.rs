@@ -311,14 +311,23 @@ fn webp_to_png(input: &str, output: &str) -> Result<(), Box<dyn std::error::Erro
 }
 
 fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
-  use ab_glyph::{Font, FontRef, PxScale, PxScaleFont, ScaleFont};
+  use ab_glyph::{Font, FontRef, GlyphId, PxScale, PxScaleFont, ScaleFont};
   let font = FontRef::try_from_slice(include_bytes!("../assets/brat.ttf"))?;
+  // brat.ttf is Latin-only; fall back to monochrome Noto Emoji for emoji glyphs.
+  let emoji = FontRef::try_from_slice(include_bytes!("../assets/noto-emoji.ttf"))?;
+  let supported = |c: char| {
+    c == ' '
+      || (!('\u{1F3FB}'..='\u{1F3FF}').contains(&c)
+        && c != '\u{200D}'
+        && c != '\u{FE0F}'
+        && (font.glyph_id(c).0 != 0 || emoji.glyph_id(c).0 != 0))
+  };
   let text: String = text
     .split_whitespace()
     .collect::<Vec<_>>()
     .join(" ")
     .chars()
-    .filter(|&c| c == ' ' || font.glyph_id(c).0 != 0)
+    .filter(|&c| supported(c))
     .take(300)
     .collect();
   if text.trim().is_empty() {
@@ -331,24 +340,40 @@ fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::E
   let max_h = rd as f32 - pad * 2.0;
   let upm = font.units_per_em().unwrap_or(2048.0);
   let em_fix = font.height_unscaled() / upm;
+  let fb_upm = emoji.units_per_em().unwrap_or(2048.0);
+  let fb_fix = emoji.height_unscaled() / fb_upm;
   let px = |size: f32| PxScale::from(size * em_fix);
+  let px_fb = |size: f32| PxScale::from(size * fb_fix);
+  let uses_primary = |c: char| c == ' ' || font.glyph_id(c).0 != 0;
   let words: Vec<&str> = text.split(' ').collect();
-  let layout = |scale: PxScale| -> Option<Vec<(f32, String)>> {
-    let sf = font.as_scaled(scale);
+  let layout = |size: f32| -> Option<Vec<(f32, String)>> {
+    let sf = font.as_scaled(px(size));
+    let ef = emoji.as_scaled(px_fb(size));
     let space = sf.h_advance(sf.glyph_id(' '));
     let mut lines: Vec<(f32, String)> = Vec::new();
     let mut cur = String::new();
     let mut cur_w = 0.0f32;
     for w in &words {
       let mut ww = 0.0f32;
-      let mut prev = None;
+      let mut prev: Option<(bool, GlyphId)> = None;
       for c in w.chars() {
-        let id = sf.glyph_id(c);
-        if let Some(p) = prev {
-          ww += sf.kern(p, id);
+        let primary = uses_primary(c);
+        let id = if primary { sf.glyph_id(c) } else { ef.glyph_id(c) };
+        if let Some((p_primary, p_id)) = prev {
+          if p_primary == primary {
+            ww += if primary {
+              sf.kern(p_id, id)
+            } else {
+              ef.kern(p_id, id)
+            };
+          }
         }
-        ww += sf.h_advance(id);
-        prev = Some(id);
+        ww += if primary {
+          sf.h_advance(id)
+        } else {
+          ef.h_advance(id)
+        };
+        prev = Some((primary, id));
       }
       let add = if cur.is_empty() { ww } else { space + ww };
       if cur_w + add > max_w && !cur.is_empty() {
@@ -365,7 +390,7 @@ fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::E
     if !cur.is_empty() {
       lines.push((cur_w, cur));
     }
-    if lines.is_empty() || (lines.len() as f32) * scale.y / em_fix > max_h {
+    if lines.is_empty() || (lines.len() as f32) * size > max_h {
       return None;
     }
     if lines.iter().any(|(w, _)| *w > max_w) {
@@ -375,36 +400,56 @@ fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::E
   };
   let mut size = 170.0 * r;
   let floor = 20.0 * r;
-  while size > floor && layout(px(size)).is_none() {
+  while size > floor && layout(size).is_none() {
     size -= 4.0 * r;
   }
-  let scale = px(size.max(floor));
-  let (lines, _) = match layout(scale) {
-    Some(lines) => (lines, scale),
-    None => (vec![(0.0, text.clone())], scale),
-  };
+  let chosen = size.max(floor);
+  let lines = layout(chosen).unwrap_or_else(|| vec![(0.0, text.clone())]);
+  let scale = px(chosen);
+  let scale_fb = px_fb(chosen);
   let sf = font.as_scaled(scale);
-  let lh = scale.y / em_fix;
-  let mut y = pad + sf.ascent() - size * 0.094;
+  let ef = emoji.as_scaled(scale_fb);
+  let lh = chosen;
+  let mut y = pad + sf.ascent() - chosen * 0.094;
 
   let mut canvas = RgbaImage::from_pixel(rd, rd, Rgba([255, 255, 255, 255]));
-  let draw_line = |canvas: &mut RgbaImage, sf: &PxScaleFont<&FontRef>, line: &str, line_w: f32, y: f32| {
+  let draw_line = |canvas: &mut RgbaImage,
+                   sf: &PxScaleFont<&FontRef>,
+                   ef: &PxScaleFont<&FontRef>,
+                   line: &str,
+                   line_w: f32,
+                   y: f32| {
     let gaps = line.split(' ').count().saturating_sub(1);
     let step = if gaps > 0 { (max_w - line_w) / gaps as f32 } else { 0.0 };
     let mut x = pad;
-    let mut prev = None;
+    let mut prev: Option<(bool, GlyphId)> = None;
     for c in line.chars() {
       if c == ' ' {
         x += sf.h_advance(sf.glyph_id(' ')) + step;
         prev = None;
         continue;
       }
-      let id = sf.glyph_id(c);
-      if let Some(p) = prev {
-        x += sf.kern(p, id);
+      let primary = uses_primary(c);
+      let id = if primary { sf.glyph_id(c) } else { ef.glyph_id(c) };
+      if let Some((p_primary, p_id)) = prev {
+        if p_primary == primary {
+          x += if primary {
+            sf.kern(p_id, id)
+          } else {
+            ef.kern(p_id, id)
+          };
+        }
       }
-      let g = id.with_scale_and_position(scale, ab_glyph::point(x, y));
-      if let Some(o) = sf.outline_glyph(g) {
+      let g = id.with_scale_and_position(
+        if primary { scale } else { scale_fb },
+        ab_glyph::point(x, y),
+      );
+      let outline = if primary {
+        sf.outline_glyph(g)
+      } else {
+        ef.outline_glyph(g)
+      };
+      if let Some(o) = outline {
         let bx = o.px_bounds().min.x as i32;
         let by = o.px_bounds().min.y as i32;
         o.draw(|gx, gy, v| {
@@ -422,12 +467,16 @@ fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::E
           }
         });
       }
-      x += sf.h_advance(id);
-      prev = Some(id);
+      x += if primary {
+        sf.h_advance(id)
+      } else {
+        ef.h_advance(id)
+      };
+      prev = Some((primary, id));
     }
   };
   for (w, line) in &lines {
-    draw_line(&mut canvas, &sf, line, *w, y);
+    draw_line(&mut canvas, &sf, &ef, line, *w, y);
     y += lh;
   }
 
