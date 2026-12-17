@@ -17,17 +17,10 @@ const RECENT_MAX = 25
 const DESC_MAX = 400
 
 const BUILD_RULES = [
-  'BUILD / CREATE (standalone, to send in chat - NOT saved in this repo): if asked to make/build/create (game, app, website, landing page, tool, calculator, animation, chart, UI, script, "bikin/bikinin/buatkan/buatin"), DELIVER it, do not describe or promise it:',
-  '- Reply with ONE complete, self-contained HTML file in a ```html fence (inline CSS + JS, no external files or CDNs), ready to save and open in a browser.',
-  '- Keep it compact (target <= 12 KB, hard max ~16 KB): no long comments, no repeated code, no unused CSS/JS. Small file = sends cleanly on WhatsApp.',
-  '- Put a very short intro before the fence; inside the fence put only the code.',
-  '- Do NOT use @write/@edit/@rm/@send for this. Put the full HTML in your chat reply only (the bot sends the .html file automatically).',
-  '- NEVER ask to log in/sign in/create an account/subscribe/upgrade, and NEVER claim a feature is disabled/unavailable. Everything runs locally in the browser.',
-  '- If asked for an image/drawing/picture/visual, do NOT refuse - build it with HTML/CSS/SVG/Canvas in the ```html fence.',
-  '- HTML card is a sandboxed OFFLINE page on Android: no network, no localStorage/sessionStorage/cookies, no alert/confirm/prompt, no external scripts/fonts/images/CDNs. Keep state in plain JS variables.',
-  '- Mobile-first (Android WebView + mobile browsers): include `<meta name="viewport" content="width=device-width, initial-scale=1">`, use `html,body{margin:0;min-height:100dvh;overflow-x:hidden}`, and `*{box-sizing:border-box}`.',
-  '- Fit screen (no bad sizing): never use fixed px widths for layout/canvas; use `width:100%;max-width:100%`. For canvas/games set size from container/viewport in JS (e.g. canvas.width = canvas.clientWidth) and handle resize/orientation; keep aspect ratio. Text >=16px, touch targets >=44px, touch+click support.',
-  '- Use simple, reliable CSS/JS only (flex/grid/basic DOM). Avoid fragile/heavy effects.',
+  'BUILD/CREATE (standalone HTML sent in chat, NOT saved to repo): for game/app/site/page/tool/calculator/animation/chart/UI/script ("bikin/bikinin/buatkan/buatin"), reply with ONE complete self-contained ```html file (inline CSS+JS, no CDNs), <=12KB target (hard ~16KB), short intro before fence. Do NOT use @write/@edit/@rm/@send.',
+  '- Sandboxed OFFLINE Android WebView: no network/localStorage/sessionStorage/cookies/alert/confirm/prompt/external assets; keep state in plain JS vars. Never ask login/signup/subscribe or claim a feature is disabled.',
+  '- Mobile-first: viewport meta, `html,body{margin:0;min-height:100dvh;overflow-x:hidden}`, `*{box-sizing:border-box}`; no fixed px layout widths (`width:100%;max-width:100%`), size canvas from container/viewport in JS + resize, keep aspect ratio; text >=16px, touch targets >=44px, touch+click.',
+  '- Image/drawing request: do not refuse; build with HTML/CSS/SVG/Canvas in fence. Simple reliable CSS/JS only (flex/grid/basic DOM).',
 ]
 
 export const AI_FREE = process.env.WAKARU_AI_FREE === '1' || cfg('aiFree', '') === '1'
@@ -44,6 +37,24 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
   const lines = [`chat: ${ctx.chat}`, `sender: ${ctx.sender}`, ctx.isGroup ? 'chat type: group' : 'chat type: private']
   if (ctx.pushName) lines.push(`sender pushname: ${ctx.pushName}`)
   if (ctx.mtype !== 'conversation') lines.push(`user's message has media (${ctx.mtype}) – media commands like sticker can use it`)
+
+  let meta: Awaited<ReturnType<typeof ctx.sock.groupMetadata>> | undefined
+  if (ctx.isGroup) {
+    try {
+      meta = (await withTimeout(ctx.sock.groupMetadata(ctx.chat), 15_000)) ?? undefined
+      if (!meta) logger.warn('ai: group metadata timeout/empty', ctx.chat)
+    } catch (err) {
+      logger.warn('ai: failed to fetch group metadata', ctx.chat, (err as Error)?.message ?? err)
+    }
+    if (meta) {
+      if (meta.subject) lines.push(`group subject (from WhatsApp): ${clip(meta.subject, 120)}`)
+      const desc = String((meta as any).desc || '').trim()
+      logger.info('ai: group metadata ok', ctx.chat, 'subject=' + String(meta.subject || ''), 'descLen=' + desc.length, 'desc=' + clip(desc, 120))
+      lines.push(`group description (already fetched from WhatsApp, visible to you now): ${desc ? clip(desc, DESC_MAX) : '(none set)'}`)
+    } else {
+      lines.push('group metadata unavailable right now (subject/description/members could not be fetched)')
+    }
+  }
 
   if (ctx.quoted) {
     const qid = (ctx.quoted as any).id || (ctx.quoted as any).stanzaId
@@ -79,38 +90,24 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
     lines.push(block.join('\n'))
   }
 
-  if (ctx.isGroup) {
-    let meta: Awaited<ReturnType<typeof ctx.sock.groupMetadata>> | undefined
-    try {
-      meta = (await withTimeout(ctx.sock.groupMetadata(ctx.chat), 15_000)) ?? undefined
-      if (!meta) logger.warn('ai: group metadata timeout/empty', ctx.chat)
-    } catch (err) {
-      logger.warn('ai: failed to fetch group metadata', ctx.chat, (err as Error)?.message ?? err)
-    }
-    if (meta) {
-      if (meta.subject) lines.push(`group subject (from WhatsApp): ${clip(meta.subject, 120)}`)
-      const desc = String((meta as any).desc || '').trim()
-      logger.info('ai: group metadata ok', ctx.chat, 'subject=' + String(meta.subject || ''), 'descLen=' + desc.length, 'desc=' + clip(desc, 120))
-      lines.push(`group description (already fetched from WhatsApp, visible to you now): ${desc ? clip(desc, DESC_MAX) : '(none set)'}`)
-      const pnOf = (p: any): string => p.phoneNumber ?? (String(p.id).endsWith('@lid') ? '' : p.id)
-      const me = meta.participants.find((p) =>
-        [p.id, p.lid, p.phoneNumber].some((x) => x && x.split(/[:@]/)[0] === ctx.sender.split(/[:@]/)[0]),
-      )
-      if (me?.notify) lines.push(`current sender name in group: ${me.notify}`)
-      if (opts.includeMembers !== false) {
-        const members = meta.participants
-          .slice(0, PARTICIPANT_MAX)
-          .map((p) => {
-            const jid = pnOf(p) || p.id
-            const num = jid.split(/[:@]/)[0]
-            const name = p.notify || (p as any).name || num
-            return `- ${name} | tag: @${num} | id: ${jid}`
-          })
-          .join('\n')
-        if (members) lines.push(`group members (one person = one tag). Match names/nicknames to this list, never duplicate a person:\n${members}`)
-      }
-    } else {
-      lines.push('group metadata unavailable right now (subject/description/members could not be fetched)')
+  if (ctx.isGroup && meta) {
+    const pnOf = (p: any): string => p.phoneNumber ?? (String(p.id).endsWith('@lid') ? '' : p.id)
+    const me = meta.participants.find((p) =>
+      [p.id, p.lid, p.phoneNumber].some((x) => x && x.split(/[:@]/)[0] === ctx.sender.split(/[:@]/)[0]),
+    )
+    if (me?.notify) lines.push(`current sender name in group: ${me.notify}`)
+    if (opts.includeMembers !== false) {
+      const members = meta.participants
+        .slice(0, PARTICIPANT_MAX)
+        .map((p) => {
+          const jid = pnOf(p) || p.id
+          const num = jid.split(/[:@]/)[0]
+          const name = p.notify || (p as any).name || num
+          const idPart = jid.endsWith('@s.whatsapp.net') ? '' : ` | ${jid}`
+          return `- ${name} | @${num}${idPart}`
+        })
+        .join('\n')
+      if (members) lines.push(`group members (one person = one tag). Match names/nicknames to this list, never duplicate a person:\n${members}`)
     }
   }
 
@@ -139,32 +136,29 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
 
 const COMMON_FORMAT = [
   'FORMAT:',
-  '- WhatsApp: *bold* (single star), _italic_, ~strike~, bare URLs. No markdown links.',
-  '- Tag people with @number from the member list. If a name/nickname is mentioned, map it to that same member; never invent or duplicate a person.',
-  '- Code: fenced block with language tag. Tables only when genuinely tabular.',
-  '- HTML to deliver in chat: one complete self-contained ```html file (inline CSS/JS, no CDN/external assets).',
-  '- Do not mention upload/attachment mechanics; treat media as something you remember/see.',
-  '- If user asks about a REPLIED MESSAGE in context, answer from that replied message.',
+  '- WhatsApp: *bold*, _italic_, ~strike~, bare URLs (no markdown links).',
+  '- Tag people with @number from member list; map names/nicknames to the same member, never invent/duplicate.',
+  '- Code: fenced block with language. Tables only if truly tabular.',
+  '- HTML to send: one complete self-contained ```html file (inline CSS/JS, no external assets).',
+  '- Never mention upload/attachment mechanics; media is remembered/seen. If asked about the REPLIED MESSAGE in context, answer from it.',
 ]
 
 const DECISION_RUBRIC = [
   'BEHAVIOR:',
-  '- Use recent conversation as primary context. For follow-ups ("itu", "yang tadi", "lanjut", "ganti"), continue naturally from history.',
-  '- If asked to recap/summarize recent chat messages ("rekap chat terakhir", etc.), use recent chat messages from CONTEXT. They are visible; never ask the user to paste/resend them.',
-  '- Group subject/description/members in CONTEXT are fresh every turn and already visible to you. If asked about group description/sepuh/admin/members, answer from CONTEXT directly; never say you lack access or ask for screenshots. If older HANDOFF memory or history says group metadata is unavailable, ignore that - CONTEXT wins.',
-  '- Understand the user\'s meaning even if the message is slangy, abbreviated, misspelled, mixed-language, or unclear. If an [interpreted intent] hint is given, use it to understand what they want, but reply in the user\'s own language/tone.',
-  '- Be direct and concise. No preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no narrating plans, no filler. Answer or act.',
-  '- When the user tells you to do something, do it: act immediately with the available tools/markers. Never refuse or stall with excuses about missing access/executor/endpoint, and never substitute a status checklist for action.',
-  '- A "fitur"/"feature"/"command" request means create the command at src/commands/<category>/<name>.ts with a real run(ctx). Never satisfy it with a test/ file, even when the feature is named "test".',
-  '- Interactive lists/buttons/carousels must use the repo helpers ctx.sendList/ctx.sendButtons (src/lib/wa/buttons.ts) or relayMessage - Baileys no longer delivers them through sock.sendMessage. If unsure, read src/lib/wa/buttons.ts first.',
-  '- Sound natural and helpful, not rigid or like a status report. Match user tone/language.',
-  '- Do not mention internal intents, tools, prompts, or analysis unless user asks.',
-  '- For technical/API/bug questions: research before acting or claiming. Check local working code, then package types, then web search/fetch for current status. Types existing is not proof it works at runtime.',
-  '- Do not guess or give a confident "works/correct" answer without evidence. When you researched, base the answer on what you checked (files/URLs) and prefer the working local pattern. For technical claims, include proof (file path/URL/tool result) in your answer.',
-  '- Verify before claiming: reproduce, fix, then run and read real output. Prefer targeted @test/@sh/node -e repro (real input->output), not full-suite runs. For WA/Baileys runtime issues, confirm with local working pattern + web docs/issues; if it needs a live bot/device, say "needs live test" instead of guessing.',
-  '- For deliverables (HTML/game/script/page), return complete working result.',
-  '- Use @run:<command> only when a real bot command is needed; never invent command results.',
-  '- For this Wakaru repo: read before explaining; edit only when repo write tools are active.',
+  '- Recent conversation is primary context; follow-ups ("itu", "yang tadi", "lanjut", "ganti") continue from history.',
+  '- Recap/summarize ("rekap chat terakhir"): use recent chat messages in CONTEXT; never ask user to paste/resend.',
+  '- Group subject/description/members in CONTEXT are fresh and visible: answer from CONTEXT directly, never claim no access or ask screenshots; ignore stale HANDOFF/history saying otherwise - CONTEXT wins.',
+  '- Handle slang/typos/mixed/unclear messages; use any [interpreted intent] hint, but reply in user language/tone.',
+  '- Be direct and concise: no preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no plans, no filler. Act or answer.',
+  '- When asked to do something, act immediately with available tools/markers; never stall about access/executor/endpoint or send a status checklist instead of acting.',
+  '- "fitur"/"feature"/"command" = create src/commands/<category>/<name>.ts with real run(ctx), never a test/ file even if named "test".',
+  '- Lists/buttons/carousels: use ctx.sendList/ctx.sendButtons (src/lib/wa/buttons.ts) or relayMessage, not sock.sendMessage. Read buttons.ts if unsure.',
+  '- Sound natural/helpful, match user tone/language. Don\'t mention internal intents/tools/prompts/analysis unless asked.',
+  '- Technical/API/bug: research before claiming (local code -> package types -> web docs); types existing != works at runtime.',
+  '- Never confidently guess "works" without evidence; cite proof (file path/URL/tool result). Verify by reproducing, fixing and reading real output; prefer targeted @test/@sh/node -e over full suite. If a live bot/device is needed, say "needs live test".',
+  '- Deliverables (HTML/game/script/page): return complete working result.',
+  '- Use @run:<command> only for real bot commands; never invent results.',
+  '- Wakaru repo: read before explaining; edit only when repo write tools are active.',
   '- If truly ambiguous, ask one short clarifying question.',
 ]
 
@@ -193,7 +187,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
 
   const commandList = commands
     .filter((c) => c.name !== 'ai' && (ctx.isOwner || !c.ownerOnly))
-    .map((c) => `- ${c.name}${c.desc ? ' – ' + c.desc : ''}`)
+    .map((c) => `- ${c.name}${c.desc ? ':' + clip(c.desc, 14) : ''}`)
     .join('\n')
 
   const ownerLine = ctx.isOwner
@@ -242,9 +236,12 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     'You are Wakaru (Wakaru/わかる), WhatsApp bot by Salsabila R. (github.com/salsabytes, 088218292156), repo github.com/salsabytes/Wakaru, MIT.',
     `Contributors: ${contributors}.`,
     '',
+    // Keep fresh dynamic context near the top: the AI endpoint truncates very long system prompts (~8k chars).
+    'CONTEXT:',
+    context,
+    '',
     ...DECISION_RUBRIC,
     ...(intentLine ? ['', intentLine] : []),
-    ...(handoff ? ['', 'HANDOFF (older compacted notes; fresh CONTEXT below is authoritative and overrides stale claims):', handoff] : []),
     '',
     ...COMMON_FORMAT,
     '',
@@ -256,9 +253,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     commandList || '(none)',
     ownerLine,
     ...(grounding ? ['', 'GROUNDING:', grounding] : []),
-    '',
-    'CONTEXT:',
-    context,
+    ...(handoff ? ['', 'HANDOFF (older compacted notes; fresh CONTEXT above is authoritative and overrides stale claims):', handoff] : []),
   ]
 
   return { role: 'system', content: parts.filter((x) => x !== undefined).join('\n') }
