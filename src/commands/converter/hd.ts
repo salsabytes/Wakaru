@@ -35,7 +35,7 @@ async function upscaleLocal(buf: Buffer): Promise<Buffer | undefined> {
 
 export default {
   name: 'hd',
-  desc: 'upscale a photo 2x with AI (iloveimg, Rust fallback)',
+  desc: 'upscale a photo 2x with AI (wudysoft, Rust fallback)',
   aliases: ['remini', 'upscale'],
   cooldown: 5,
   run: async (ctx: CommandContext) => {
