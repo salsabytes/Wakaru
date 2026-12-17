@@ -10,6 +10,7 @@ import { getGrounding } from '../../../lib/ai/aiKnowledge.ts'
 import { AGENT_RULES } from '../../../lib/ai/agentFiles.ts'
 import { formatTaskScratchpad } from '../../../lib/ai/aiTask.ts'
 import type { IntentDecision } from '../../../lib/ai/aiRoute.ts'
+import { logger } from '../../../lib/logger.ts'
 
 const PARTICIPANT_MAX = 80
 const RECENT_MAX = 25
@@ -79,31 +80,37 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
   }
 
   if (ctx.isGroup) {
+    let meta: Awaited<ReturnType<typeof ctx.sock.groupMetadata>> | undefined
     try {
-      const meta = await withTimeout(ctx.sock.groupMetadata(ctx.chat), 3_000)
-      if (meta) {
-        if (meta.subject) lines.push(`group subject (from WhatsApp): ${clip(meta.subject, 120)}`)
-        const desc = String((meta as any).desc || '').trim()
-        lines.push(`group description (from WhatsApp, factual): ${desc ? clip(desc, DESC_MAX) : '(none set)'}`)
-        const pnOf = (p: any): string => p.phoneNumber ?? (String(p.id).endsWith('@lid') ? '' : p.id)
-        const me = meta.participants.find((p) =>
-          [p.id, p.lid, p.phoneNumber].some((x) => x && x.split(/[:@]/)[0] === ctx.sender.split(/[:@]/)[0]),
-        )
-        if (me?.notify) lines.push(`current sender name in group: ${me.notify}`)
-        if (opts.includeMembers !== false) {
-          const members = meta.participants
-            .slice(0, PARTICIPANT_MAX)
-            .map((p) => {
-              const jid = pnOf(p) || p.id
-              const num = jid.split(/[:@]/)[0]
-              const name = p.notify || (p as any).name || num
-              return `- ${name} | tag: @${num} | id: ${jid}`
-            })
-            .join('\n')
-          if (members) lines.push(`group members (one person = one tag). Match names/nicknames to this list, never duplicate a person:\n${members}`)
-        }
+      meta = (await withTimeout(ctx.sock.groupMetadata(ctx.chat), 15_000)) ?? undefined
+      if (!meta) logger.warn('ai: group metadata timeout/empty', ctx.chat)
+    } catch (err) {
+      logger.warn('ai: failed to fetch group metadata', ctx.chat, (err as Error)?.message ?? err)
+    }
+    if (meta) {
+      if (meta.subject) lines.push(`group subject (from WhatsApp): ${clip(meta.subject, 120)}`)
+      const desc = String((meta as any).desc || '').trim()
+      lines.push(`group description (from WhatsApp, factual): ${desc ? clip(desc, DESC_MAX) : '(none set)'}`)
+      const pnOf = (p: any): string => p.phoneNumber ?? (String(p.id).endsWith('@lid') ? '' : p.id)
+      const me = meta.participants.find((p) =>
+        [p.id, p.lid, p.phoneNumber].some((x) => x && x.split(/[:@]/)[0] === ctx.sender.split(/[:@]/)[0]),
+      )
+      if (me?.notify) lines.push(`current sender name in group: ${me.notify}`)
+      if (opts.includeMembers !== false) {
+        const members = meta.participants
+          .slice(0, PARTICIPANT_MAX)
+          .map((p) => {
+            const jid = pnOf(p) || p.id
+            const num = jid.split(/[:@]/)[0]
+            const name = p.notify || (p as any).name || num
+            return `- ${name} | tag: @${num} | id: ${jid}`
+          })
+          .join('\n')
+        if (members) lines.push(`group members (one person = one tag). Match names/nicknames to this list, never duplicate a person:\n${members}`)
       }
-    } catch {}
+    } else {
+      lines.push('group metadata unavailable right now (subject/description/members could not be fetched)')
+    }
   }
 
   const recentLimit = Math.max(1, Math.min(50, opts.recentLimit ?? RECENT_MAX))
