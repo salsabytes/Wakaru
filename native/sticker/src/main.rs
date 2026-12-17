@@ -29,11 +29,11 @@ fn main() -> ExitCode {
     };
   }
   if args.first().is_some_and(|a| a == "brat") {
-    if args.len() != 3 {
-      eprintln!("usage: sticker brat <text> <output.webp>");
+    if args.len() < 3 {
+      eprintln!("usage: sticker brat <text> <output.webp> [emoji.png ...]");
       return ExitCode::FAILURE;
     }
-    return match brat_to_sticker(&args[1], &args[2]) {
+    return match brat_to_sticker(&args[1], &args[2], &args[3..]) {
       Ok(()) => ExitCode::SUCCESS,
       Err(e) => {
         eprintln!("brat: {e}");
@@ -310,18 +310,13 @@ fn webp_to_png(input: &str, output: &str) -> Result<(), Box<dyn std::error::Erro
   Ok(())
 }
 
-fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn brat_to_sticker(text: &str, output: &str, emoji_paths: &[String]) -> Result<(), Box<dyn std::error::Error>> {
   use ab_glyph::{Font, FontRef, GlyphId, PxScale, PxScaleFont, ScaleFont};
+  const EMOJI_EM: f32 = 1.1;
   let font = FontRef::try_from_slice(include_bytes!("../assets/brat.ttf"))?;
-  // brat.ttf is Latin-only; fall back to monochrome Noto Emoji for emoji glyphs.
-  let emoji = FontRef::try_from_slice(include_bytes!("../assets/noto-emoji.ttf"))?;
-  let supported = |c: char| {
-    c == ' '
-      || (!('\u{1F3FB}'..='\u{1F3FF}').contains(&c)
-        && c != '\u{200D}'
-        && c != '\u{FE0F}'
-        && (font.glyph_id(c).0 != 0 || emoji.glyph_id(c).0 != 0))
-  };
+  let is_emoji_token = |c: char| ('\u{E000}'..='\u{F8FF}').contains(&c);
+  let has_emoji = |c: char| is_emoji_token(c) && emoji_paths.get((c as u32 - 0xE000) as usize).is_some();
+  let supported = |c: char| c == ' ' || has_emoji(c) || font.glyph_id(c).0 != 0;
   let text: String = text
     .split_whitespace()
     .collect::<Vec<_>>()
@@ -340,40 +335,30 @@ fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::E
   let max_h = rd as f32 - pad * 2.0;
   let upm = font.units_per_em().unwrap_or(2048.0);
   let em_fix = font.height_unscaled() / upm;
-  let fb_upm = emoji.units_per_em().unwrap_or(2048.0);
-  let fb_fix = emoji.height_unscaled() / fb_upm;
   let px = |size: f32| PxScale::from(size * em_fix);
-  let px_fb = |size: f32| PxScale::from(size * fb_fix);
-  let uses_primary = |c: char| c == ' ' || font.glyph_id(c).0 != 0;
   let words: Vec<&str> = text.split(' ').collect();
   let layout = |size: f32| -> Option<Vec<(f32, String)>> {
     let sf = font.as_scaled(px(size));
-    let ef = emoji.as_scaled(px_fb(size));
     let space = sf.h_advance(sf.glyph_id(' '));
+    let ebox = size * EMOJI_EM;
     let mut lines: Vec<(f32, String)> = Vec::new();
     let mut cur = String::new();
     let mut cur_w = 0.0f32;
     for w in &words {
       let mut ww = 0.0f32;
-      let mut prev: Option<(bool, GlyphId)> = None;
+      let mut prev: Option<GlyphId> = None;
       for c in w.chars() {
-        let primary = uses_primary(c);
-        let id = if primary { sf.glyph_id(c) } else { ef.glyph_id(c) };
-        if let Some((p_primary, p_id)) = prev {
-          if p_primary == primary {
-            ww += if primary {
-              sf.kern(p_id, id)
-            } else {
-              ef.kern(p_id, id)
-            };
-          }
+        if is_emoji_token(c) {
+          ww += ebox;
+          prev = None;
+          continue;
         }
-        ww += if primary {
-          sf.h_advance(id)
-        } else {
-          ef.h_advance(id)
-        };
-        prev = Some((primary, id));
+        let id = sf.glyph_id(c);
+        if let Some(p) = prev {
+          ww += sf.kern(p, id);
+        }
+        ww += sf.h_advance(id);
+        prev = Some(id);
       }
       let add = if cur.is_empty() { ww } else { space + ww };
       if cur_w + add > max_w && !cur.is_empty() {
@@ -406,50 +391,54 @@ fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::E
   let chosen = size.max(floor);
   let lines = layout(chosen).unwrap_or_else(|| vec![(0.0, text.clone())]);
   let scale = px(chosen);
-  let scale_fb = px_fb(chosen);
   let sf = font.as_scaled(scale);
-  let ef = emoji.as_scaled(scale_fb);
   let lh = chosen;
   let mut y = pad + sf.ascent() - chosen * 0.094;
 
   let mut canvas = RgbaImage::from_pixel(rd, rd, Rgba([255, 255, 255, 255]));
-  let draw_line = |canvas: &mut RgbaImage,
-                   sf: &PxScaleFont<&FontRef>,
-                   ef: &PxScaleFont<&FontRef>,
-                   line: &str,
-                   line_w: f32,
-                   y: f32| {
+  let draw_line = |canvas: &mut RgbaImage, sf: &PxScaleFont<&FontRef>, line: &str, line_w: f32, y: f32| {
     let gaps = line.split(' ').count().saturating_sub(1);
     let step = if gaps > 0 { (max_w - line_w) / gaps as f32 } else { 0.0 };
     let mut x = pad;
-    let mut prev: Option<(bool, GlyphId)> = None;
+    let mut prev: Option<GlyphId> = None;
     for c in line.chars() {
       if c == ' ' {
         x += sf.h_advance(sf.glyph_id(' ')) + step;
         prev = None;
         continue;
       }
-      let primary = uses_primary(c);
-      let id = if primary { sf.glyph_id(c) } else { ef.glyph_id(c) };
-      if let Some((p_primary, p_id)) = prev {
-        if p_primary == primary {
-          x += if primary {
-            sf.kern(p_id, id)
-          } else {
-            ef.kern(p_id, id)
-          };
+      if is_emoji_token(c) {
+        let idx = (c as u32 - 0xE000) as usize;
+        if let Some(path) = emoji_paths.get(idx) {
+          if let Ok(img) = image::open(path) {
+            let side = (chosen * EMOJI_EM).round().max(1.0) as u32;
+            let resized = image::imageops::resize(&img.to_rgba8(), side, side, FilterType::Lanczos3);
+            let left = x.round() as i32;
+            let top = (y - chosen * EMOJI_EM * 0.85).round() as i32;
+            for (ex, ey, p) in resized.enumerate_pixels() {
+              let ax = left + ex as i32;
+              let ay = top + ey as i32;
+              if ax >= 0 && ay >= 0 && ax < rd as i32 && ay < rd as i32 {
+                let dst = canvas.get_pixel_mut(ax as u32, ay as u32);
+                let a = p[3] as f32 / 255.0;
+                for i in 0..3 {
+                  dst[i] = (p[i] as f32 * a + dst[i] as f32 * (1.0 - a)).clamp(0.0, 255.0) as u8;
+                }
+                dst[3] = 255;
+              }
+            }
+          }
         }
+        x += chosen * EMOJI_EM;
+        prev = None;
+        continue;
       }
-      let g = id.with_scale_and_position(
-        if primary { scale } else { scale_fb },
-        ab_glyph::point(x, y),
-      );
-      let outline = if primary {
-        sf.outline_glyph(g)
-      } else {
-        ef.outline_glyph(g)
-      };
-      if let Some(o) = outline {
+      let id = sf.glyph_id(c);
+      if let Some(p) = prev {
+        x += sf.kern(p, id);
+      }
+      let g = id.with_scale_and_position(scale, ab_glyph::point(x, y));
+      if let Some(o) = sf.outline_glyph(g) {
         let bx = o.px_bounds().min.x as i32;
         let by = o.px_bounds().min.y as i32;
         o.draw(|gx, gy, v| {
@@ -467,16 +456,12 @@ fn brat_to_sticker(text: &str, output: &str) -> Result<(), Box<dyn std::error::E
           }
         });
       }
-      x += if primary {
-        sf.h_advance(id)
-      } else {
-        ef.h_advance(id)
-      };
-      prev = Some((primary, id));
+      x += sf.h_advance(id);
+      prev = Some(id);
     }
   };
   for (w, line) in &lines {
-    draw_line(&mut canvas, &sf, &ef, line, *w, y);
+    draw_line(&mut canvas, &sf, line, *w, y);
     y += lh;
   }
 
