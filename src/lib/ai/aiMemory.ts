@@ -345,6 +345,7 @@ export function scheduleMemoryRefresh(
             'Build a compact handoff summary for the next AI turn. Return ONLY JSON with this shape:',
             '{"objective":"","important_details":[],"work_state":"","completed":[],"active":"","blocked":"","next_move":"","relevant_files":[]}',
             'Rules: factual, short, no secrets, no guessing. Prefer durable facts and current task state. Max 6 items per list, each <= 180 chars.',
+            'Never store temporary context limitations as blocked (e.g. group description/members not visible) - those are fetched fresh every turn.',
             'Update the previous compaction using the recent chat. Keep still-relevant items.',
           ].join(' '),
         },
