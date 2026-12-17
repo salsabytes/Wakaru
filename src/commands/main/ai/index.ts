@@ -738,21 +738,16 @@ export default {
   aliases: ['agent'],
   run: async (ctx: CommandContext) => {
     const { text: typed, forced } = takeModeOverride(ctx.text.trim(), ctx.isOwner)
-    let query = typed
+    const query = typed.trim()
+    if (!query) return ctx.reply(await tx('aiUsage', { prefix: ctx.prefix }))
     ctx.sock.sendPresenceUpdate('composing', ctx.chat).catch(() => {})
     const { files: directFiles, notes } = await collectAiFiles(ctx)
     const histKey = `${ctx.chat}:${ctx.sender}`
 
-    const mediaAge = pendingAiFilesAge(histKey)
-    // Only pull pending media when the user is actually asking about media.
-    // Age alone is too sticky and hijacks unrelated requests (e.g. chat recap).
+    // Reuse recent media only when the message asks about it.
     const wantsMedia = asksAboutMedia(query)
-    const pendingFiles = directFiles.length
-      ? []
-      : (wantsMedia || (!query.trim() && mediaAge !== undefined && mediaAge < 3 * 60_000) ? getPendingAiFiles(histKey) : [])
+    const pendingFiles = directFiles.length ? [] : (wantsMedia ? getPendingAiFiles(histKey) : [])
     const { attach: files, inline } = splitTextFiles([...pendingFiles, ...directFiles].slice(-MAX_AI_FILES))
-    if (!query && (files.length || inline.length)) query = 'Tolong analisis file ini.'
-    if (!query) return ctx.reply(await tx('aiUsage', { prefix: ctx.prefix }))
 
     const memIntent = handleMemoryIntent(histKey, query)
     if (memIntent) {
