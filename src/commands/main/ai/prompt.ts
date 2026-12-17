@@ -151,6 +151,7 @@ const DECISION_RUBRIC = [
   'BEHAVIOR:',
   '- Use recent conversation as primary context. For follow-ups ("itu", "yang tadi", "lanjut", "ganti"), continue naturally from history.',
   '- If asked to recap/summarize recent chat messages ("rekap chat terakhir", etc.), use recent chat messages from CONTEXT. They are visible; never ask the user to paste/resend them.',
+  '- Group subject/description/members in CONTEXT are already visible to you. Use them directly; never say you lack access or ask for screenshots.',
   '- Understand the user\'s meaning even if the message is slangy, abbreviated, misspelled, mixed-language, or unclear. If an [interpreted intent] hint is given, use it to understand what they want, but reply in the user\'s own language/tone.',
   '- Be direct and concise. No preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no narrating plans, no filler. Answer or act.',
   '- When the user tells you to do something, do it: act immediately with the available tools/markers. Never refuse or stall with excuses about missing access/executor/endpoint, and never substitute a status checklist for action.',
