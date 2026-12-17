@@ -90,8 +90,8 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
     if (meta) {
       if (meta.subject) lines.push(`group subject (from WhatsApp): ${clip(meta.subject, 120)}`)
       const desc = String((meta as any).desc || '').trim()
-      logger.info('ai: group metadata ok', ctx.chat, 'subject=' + String(meta.subject || ''), 'descLen=' + desc.length)
-      lines.push(`group description (from WhatsApp, factual): ${desc ? clip(desc, DESC_MAX) : '(none set)'}`)
+      logger.info('ai: group metadata ok', ctx.chat, 'subject=' + String(meta.subject || ''), 'descLen=' + desc.length, 'desc=' + clip(desc, 120))
+      lines.push(`group description (already fetched from WhatsApp, visible to you now): ${desc ? clip(desc, DESC_MAX) : '(none set)'}`)
       const pnOf = (p: any): string => p.phoneNumber ?? (String(p.id).endsWith('@lid') ? '' : p.id)
       const me = meta.participants.find((p) =>
         [p.id, p.lid, p.phoneNumber].some((x) => x && x.split(/[:@]/)[0] === ctx.sender.split(/[:@]/)[0]),
@@ -151,7 +151,7 @@ const DECISION_RUBRIC = [
   'BEHAVIOR:',
   '- Use recent conversation as primary context. For follow-ups ("itu", "yang tadi", "lanjut", "ganti"), continue naturally from history.',
   '- If asked to recap/summarize recent chat messages ("rekap chat terakhir", etc.), use recent chat messages from CONTEXT. They are visible; never ask the user to paste/resend them.',
-  '- Group subject/description/members in CONTEXT are already visible to you. Use them directly; never say you lack access or ask for screenshots.',
+  '- Group subject/description/members in CONTEXT are already visible to you. If asked about group description/sepuh/admin/members, answer from that CONTEXT directly; never say you lack access or ask for screenshots.',
   '- Understand the user\'s meaning even if the message is slangy, abbreviated, misspelled, mixed-language, or unclear. If an [interpreted intent] hint is given, use it to understand what they want, but reply in the user\'s own language/tone.',
   '- Be direct and concise. No preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no narrating plans, no filler. Answer or act.',
   '- When the user tells you to do something, do it: act immediately with the available tools/markers. Never refuse or stall with excuses about missing access/executor/endpoint, and never substitute a status checklist for action.',
