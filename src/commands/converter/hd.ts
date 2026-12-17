@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { logger } from '../../lib/logger.ts'
 import { tx } from '../../lib/lang.ts'
 import { isExpiredMedia } from '../../lib/wa/media.ts'
-import { upscaleImage } from '../../lib/download/scrapers/upscale.ts'
+import { wakafy } from '../../lib/api/wakafy.ts'
+import { UA } from '../../lib/api/http.ts'
 
 const exec = promisify(execFile)
 
@@ -17,6 +18,57 @@ const BIN = join(
 )
 
 const isImage = (t?: string) => t === 'imageMessage'
+
+const UPLOAD = 'https://wudysoft.my.id/api/tools/upload'
+
+const imageMime = (b: Buffer) =>
+  b.length > 12 && b[0] === 0x89 && b[1] === 0x50 ? 'image/png'
+    : b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP'
+      ? 'image/webp'
+      : 'image/jpeg'
+
+const isImageBuf = (b: Buffer) =>
+  (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)
+  || (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
+  || (b.length >= 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP')
+
+// Plugin input is capped at 4KB strings, so host the photo briefly and pass its URL.
+const uploadTemp = async (buf: Buffer): Promise<string> => {
+  const mime = imageMime(buf)
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'
+  const errs: string[] = []
+  for (const host of ['Tmpfiles', 'Pomf2']) {
+    try {
+      const form = new FormData()
+      form.append('file', new Blob([new Uint8Array(buf)], { type: mime }), `photo.${ext}`)
+      const res = await fetch(`${UPLOAD}?host=${host}`, {
+        method: 'POST',
+        headers: { 'User-Agent': UA },
+        body: form,
+        signal: AbortSignal.timeout(45_000),
+      })
+      const data: any = await res.json().catch(() => null)
+      const url = data?.result
+      if (res.ok && typeof url === 'string' && /^https?:\/\//i.test(url)) return url
+      throw new Error(`http ${res.status}`)
+    } catch (err) {
+      errs.push(`${host}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  throw new Error(`upload failed (${errs.join('; ')})`)
+}
+
+// API-based upscale through the image-upscaler wakafy plugin.
+const upscaleApi = async (buf: Buffer): Promise<Buffer> => {
+  const url = await uploadTemp(buf)
+  const out = await wakafy.file(
+    '/v1/salsabytes/image-upscaler',
+    { image: url, scale: '2' },
+    { timeout: 180_000 },
+  )
+  if (!isImageBuf(out.buf)) throw new Error('upscale: response is not an image')
+  return out.buf
+}
 
 // Rust sidecar round-trip: temp dir + binary check are paid only when the API lane dies
 async function upscaleLocal(buf: Buffer): Promise<Buffer | undefined> {
@@ -35,7 +87,7 @@ async function upscaleLocal(buf: Buffer): Promise<Buffer | undefined> {
 
 export default {
   name: 'hd',
-  desc: 'upscale a photo 2x with AI (wudysoft, Rust fallback)',
+  desc: 'upscale a photo 2x via image-upscaler API (Rust fallback)',
   aliases: ['remini', 'upscale'],
   cooldown: 5,
   run: async (ctx: CommandContext) => {
@@ -50,7 +102,7 @@ export default {
     await mark('⏳')
     try {
       const buf = await media.download()
-      const out = await upscaleImage(buf).catch((err: Error) => {
+      const out = await upscaleApi(buf).catch((err: Error) => {
         logger.error('hd api failed, rust fallback:', err.message)
         return undefined
       })
