@@ -90,6 +90,7 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
     if (meta) {
       if (meta.subject) lines.push(`group subject (from WhatsApp): ${clip(meta.subject, 120)}`)
       const desc = String((meta as any).desc || '').trim()
+      logger.info('ai: group metadata ok', ctx.chat, 'subject=' + String(meta.subject || ''), 'descLen=' + desc.length)
       lines.push(`group description (from WhatsApp, factual): ${desc ? clip(desc, DESC_MAX) : '(none set)'}`)
       const pnOf = (p: any): string => p.phoneNumber ?? (String(p.id).endsWith('@lid') ? '' : p.id)
       const me = meta.participants.find((p) =>
