@@ -989,6 +989,7 @@ export default {
       const recentLimit = asksChatRecap ? Math.max(25, recapCount ?? 25) : (decision.intent === 'bot_action' || decision.intent === 'chat' ? 12 : 25)
       const includeMembers = !asksChatRecap
       const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers, sinceMs: recapSinceMs })
+      if (ctx.isGroup) logger.info('ai: system len', system.content.length, 'contextAt', system.content.indexOf('CONTEXT:'), 'hasDesc', system.content.includes('group description'), 'tail', JSON.stringify(system.content.slice(-80)))
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
         system,
