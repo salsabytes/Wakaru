@@ -97,10 +97,10 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
               const jid = pnOf(p) || p.id
               const num = jid.split(/[:@]/)[0]
               const name = p.notify || (p as any).name || num
-              return `${name} | ${num} | ${jid}`
+              return `- ${name} | tag: @${num} | id: ${jid}`
             })
             .join('\n')
-          if (members) lines.push(`group members (name | number | id). To tag someone write @number in your message:\n${members}`)
+          if (members) lines.push(`group members (one person = one tag). Match names/nicknames to this list, never duplicate a person:\n${members}`)
         }
       }
     } catch {}
@@ -132,7 +132,7 @@ async function buildContext(ctx: CommandContext, opts: { recentLimit?: number; i
 const COMMON_FORMAT = [
   'FORMAT:',
   '- WhatsApp: *bold* (single star), _italic_, ~strike~, bare URLs. No markdown links.',
-  '- Tag group members with @number from context when relevant.',
+  '- Tag people with @number from the member list. If a name/nickname is mentioned, map it to that same member; never invent or duplicate a person.',
   '- Code: fenced block with language tag. Tables only when genuinely tabular.',
   '- HTML to deliver in chat: one complete self-contained ```html file (inline CSS/JS, no CDN/external assets).',
   '- Do not mention upload/attachment mechanics; treat media as something you remember/see.',
