@@ -20,6 +20,7 @@ import { addAntilinkWarn, antilinkConfig, autodlConfig, resetAntilinkWarns } fro
 import { clearAfk, getAfk, setAfk, shouldNotifyAfk } from '../lib/afk.ts'
 import { formatDuration } from '../lib/time.ts'
 import { maybeAutoDownload } from '../lib/autodl.ts'
+import { parseAiAskButton, resolvePendingAiAsk } from '../lib/ai/aiAsk.ts'
 
 // commands run concurrently (globally slot-capped) so a slow downloader never blocks other chats
 const dispatch = (msg: WAMessage, m: SerializedMessage, jid: string): void => {
@@ -206,6 +207,16 @@ const parseCommand = async (m: SerializedMessage, sender: string, text: string):
   const cmdName = (token: string): string => token.replace(/^[^a-z0-9_]+/i, '').toLowerCase()
   // button taps go back to the command that owns them
   const bid = m.button?.id
+  if (bid?.startsWith('aiask:')) {
+    const pick = parseAiAskButton(bid)
+    const value = pick ? resolvePendingAiAsk(m.chat, sender, pick) : undefined
+    if (value && value !== '__cancel__') {
+      return { cmd: await getCommand('ai'), queryText: value, args: value.split(/\s+/) }
+    }
+    if (value === '__cancel__') return { cmd: undefined, queryText: '', args: [] }
+    // stale button: ignore silently
+    return { cmd: undefined, queryText: '', args: [] }
+  }
   if (bid?.startsWith('antilink:')) {
     const parts = bid.slice('antilink:'.length).split(':').filter(Boolean)
     return { cmd: await getCommand('antilink'), queryText: parts.join(' '), args: parts }
@@ -237,6 +248,12 @@ const parseCommand = async (m: SerializedMessage, sender: string, text: string):
     // Unknown word with a prefix (or bare attempt) â€” still let reply-to-bot and
     // link follow-ups reach the AI.
     if (botPrefixes().length) return aiFallback(m, sender, text)
+  }
+  // typed answer to a pending AI ask (number/label) - only when no prefix command matched
+  if (!m.button && !usedPrefix(text)) {
+    const v = resolvePendingAiAsk(m.chat, sender, text)
+    if (v && v !== '__cancel__') return { cmd: await getCommand('ai'), queryText: v, args: v.split(/\s+/) }
+    if (v === '__cancel__') return { cmd: undefined, queryText: '', args: [] }
   }
   const noPrefix = (direct ?? text).trim()
   const guess = noPrefix.split(/\s+/)[0]?.toLowerCase() ?? ''

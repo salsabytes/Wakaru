@@ -510,6 +510,7 @@ Tools - one per line, at start of line, no markdown around them:
 @test [pattern]    run node:test (default: all)
 @sh <command>      real terminal in the repo root (60s timeout, dangerous commands blocked)
 @done <summary>    finish; summary is sent to the user
+@ask <question>    ask the user to choose (buttons/list). Next fenced JSON block: {"options":[{"id":"a","label":"...","value":"text sent back as the next message"}]}. Max 5 options. Use when you truly need a decision/confirmation; otherwise act.
 
 Rules:
 - No narration/status/preamble. Never say "siap/aku akan/lanjutkan/belum menerima output". If you need info, emit @read/@grep/@ls/@search/@fetch now in the same reply. When finished, emit @done. No filler text.
@@ -525,6 +526,7 @@ Rules:
   - After writing, run @typecheck and fix real errors. Run @test when behaviour changed. If FAILED, fix first - never @done while failing. Nothing is rolled back for you: the edited files stay on disk, so a failed check must end with a corrected file, not an abandoned edit.
   - Do not claim edit/write failed unless you actually emitted a tool and got a real error. If a tool errors, show the error and retry with the corrected path/block.
   - If @edit keeps failing on the same SEARCH block, do not resend the same block: @read the exact lines again and copy them verbatim, or switch to @write with the full file. Never repeat an edit that already failed.
+- If you need the user's decision (ambiguous target, destructive confirm, multiple valid choices), use @ask with 2-5 clear options instead of guessing. The selected option's value becomes the next user message. Don't overuse @ask.
 - Command files: default export \`{ name, desc?, aliases?, run(ctx) } satisfies Command\` in src/commands/<category>/, auto-registered.
 - A feature/command request ("fitur"/"feature"/"command"/"perintah") means CREATE src/commands/<category>/<name>.ts with the real run(ctx). NEVER satisfy it with files under test/ - test/ is only for tests when the user explicitly asks for tests, and the feature name being "test" does not make it a test file.
 - Interactive lists/buttons/carousels: Baileys no longer delivers them via sock.sendMessage. ALWAYS reuse the helpers in src/lib/wa/buttons.ts (ctx.sendList / ctx.sendButtons / sendCarousel) or an explicit relayMessage; never pass a listMessage/buttonsMessage to sock.sendMessage. If unsure, @read src/lib/wa/buttons.ts and a working command (e.g. src/commands/group/antilink.ts) before writing.
@@ -666,6 +668,7 @@ export type AgentAction =
   | { tool: 'write'; arg: string; content: string }
   | { tool: 'edit'; arg: string; search: string; replace: string }
   | { tool: 'rm' | 'send' | 'done'; arg: string }
+  | { tool: 'ask'; arg: string; options: { id: string; label: string; value: string }[] }
 
 const WEB_MAX = 12_000
 const WEB_TIMEOUT = 20_000
@@ -765,6 +768,7 @@ export const runAgentAction = async (
     if (a.tool === 'typecheck') { const r = await t().typecheck(onData); return `[typecheck] ${r.ok ? 'ok' : 'FAILED'}\n${r.text}` }
     if (a.tool === 'test') { const r = await t().test(a.arg, onData); return `[test] ${r.ok ? 'ok' : 'FAILED'}\n${r.text}` }
     if (a.tool === 'sh') { const r = await t().sh(a.arg, onData); return `[sh] ${r.ok ? 'ok' : 'FAILED'} $ ${a.arg}\n${r.text}` }
+    if (a.tool === 'ask') return `[ask] ${a.arg}`
     return `[done] ${a.arg}`
   } catch (err) {
     return `[${a.tool}] error: ${(err as Error).message}`
@@ -772,7 +776,7 @@ export const runAgentAction = async (
 }
 
 const CMD =
-  /^\s*(?:[-*+>]\s+|\d+[.)]\s+)?[`*_~]*@(read|ls|grep|search|fetch|status|write|edit|rm|delete|send|test|typecheck|done|sh|bash|shell)\b[`*_~]*\s*(.*)$/i
+  /^\s*(?:[-*+>]\s+|\d+[.)]\s+)?[`*_~]*@(read|ls|grep|search|fetch|status|write|edit|rm|delete|send|test|typecheck|done|ask|sh|bash|shell)\b[`*_~]*\s*(.*)$/i
 const FENCE = /^\s*`{3,}\s*[a-z0-9+#_-]*\s*$/i
 
 const cleanArg = (tool: string, raw: string): string => {
@@ -822,6 +826,50 @@ export const parseAgentActions = (text: string): { actions: AgentAction[]; prose
     if (!m) { prose.push(lines[i]); continue }
     const tool = m[1].toLowerCase()
     const arg = cleanArg(tool, m[2] ?? '')
+    if (tool === 'ask') {
+      let fence = -1
+      for (let k = i + 1; k < lines.length && k - i <= 6; k++) {
+        if (FENCE.test(lines[k])) { fence = k; break }
+        if (CMD.test(lines[k])) break
+      }
+      let options: { id: string; label: string; value: string }[] = []
+      let question = arg || ''
+      let j = i
+      if (fence >= 0) {
+        const body: string[] = []
+        j = fence + 1
+        while (j < lines.length && !FENCE.test(lines[j])) body.push(lines[j++])
+        try {
+          const parsed = JSON.parse(body.join('\n').trim())
+          const obj = Array.isArray(parsed) ? null : parsed
+          const arr = Array.isArray(parsed) ? parsed : Array.isArray(obj?.options) ? obj.options : []
+          if (obj && !question && typeof obj.question === 'string') question = String(obj.question).slice(0, 300)
+          const used = new Set<string>()
+          options = arr.slice(0, 5).map((o: any, idx: number) => {
+            let id = String(o?.id || ('opt' + (idx + 1))).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || ('opt' + (idx + 1))
+            while (used.has(id)) id = id + (idx + 1)
+            used.add(id)
+            return {
+              id,
+              label: String(o?.label || o?.text || o?.title || ('Opsi ' + (idx + 1))).slice(0, 80),
+              value: String(o?.value ?? o?.label ?? o?.text ?? '').slice(0, 500),
+            }
+          }).filter((o: any) => o.label && o.value)
+        } catch {
+          errors.push('@ask: invalid JSON options block.')
+          i = j
+          continue
+        }
+        i = j
+      }
+      if (!question) question = 'Pilih salah satu:'
+      if (!options.length) {
+        errors.push(`@ask ${arg || ''}: missing options. Use a fenced JSON block with {"options":[{"id":"a","label":"...","value":"..."}]}`.trim())
+        continue
+      }
+      actions.push({ tool: 'ask', arg: question, options })
+      continue
+    }
     if (tool === 'write' || tool === 'edit') {
       let fence = -1
       for (let k = i + 1; k < lines.length && k - i <= 6; k++) {

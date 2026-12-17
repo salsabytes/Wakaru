@@ -11,6 +11,7 @@ import { fetchBuffer, UA } from '../../../lib/api/http.ts'
 import { sendRichParts } from '../../../lib/wa/richmsg.ts'
 import { clearAiHistory, clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
 import { clearHandoff, handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
+import { clearPendingAiAsk, setPendingAiAsk } from '../../../lib/ai/aiAsk.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
 import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest, isImageRequest, isUrlResearchRequest, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
 import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
@@ -306,6 +307,7 @@ const runExchange = async (
     if (tool === 'send') return `send ${arg}`
     if (tool === 'typecheck') return 'typecheck'
     if (tool === 'test') return `test ${arg}`.trim()
+    if (tool === 'ask') return `ask: ${arg}`
     return `${tool} ${arg}`.trim()
   }
   const logStep = (line: string): void => {
@@ -541,6 +543,25 @@ const runExchange = async (
             ]
           : agent.actions
         for (const action of ordered.slice(0, 8)) {
+          if (action.tool === 'ask') {
+            stopPreview()
+            await done()
+            const q = action.arg || 'Pilih salah satu:'
+            const options = action.options || []
+            setPendingAiAsk(ctx.chat, ctx.sender, { question: q, options })
+            const rows = options.map((o) => ({ title: o.label, description: o.value !== o.label ? clip(o.value, 60) : undefined, id: `aiask:${o.id}` }))
+            try {
+              await ctx.sendLegacyList({ text: q, buttonText: 'Pilih jawaban', footer: 'Balas angka juga bisa', sections: [{ title: 'Pilihan', rows }] })
+            } catch {
+              try {
+                await ctx.sendButtons(options.map((o) => ({ id: `aiask:${o.id}`, text: o.label })), q, 'Pilih satu opsi')
+              } catch {
+                clearPendingAiAsk(ctx.chat, ctx.sender)
+                await ctx.reply(q + '\n\n' + options.map((o, i) => `${i + 1}. ${o.label}`).join('\n') + '\n\nBalas angka.')
+              }
+            }
+            return { text: null, toolsRun, images }
+          }
           const running = action.tool !== 'done'
           if (running) {
             liveStatus = `[..] ${stepLabel(action.tool, (action as any).arg || '')}`
@@ -743,6 +764,7 @@ export default {
     ctx.sock.sendPresenceUpdate('composing', ctx.chat).catch(() => {})
     const { files: directFiles, notes } = await collectAiFiles(ctx)
     const histKey = `${ctx.chat}:${ctx.sender}`
+    clearPendingAiAsk(ctx.chat, ctx.sender)
 
     // Reuse recent media only when the message asks about it.
     const wantsMedia = asksAboutMedia(query)
@@ -757,6 +779,7 @@ export default {
         clearTask(histKey)
         clearHandoff(histKey)
         clearPendingAiFiles(histKey)
+        clearPendingAiAsk(ctx.chat, ctx.sender)
         return ctx.reply('Oke, konteks obrolan AI di chat ini aku reset ya. Mulai topik baru.')
       }
       return ctx.reply(memIntent === 'forgot' ? 'Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.' : 'Oke, aku ingat itu ya.')
@@ -802,7 +825,43 @@ export default {
 
     // clarify instead of guessing wrong
     if (!forced && decision.intent === 'clarify') {
-      return ctx.reply(decision.clarify || 'Maksud kamu soal repo/kode Wakaru ini, atau hal lain? Balas pakai `@repo ...` atau `@chat ...` ya.')
+      const q = query.trim()
+      const question = decision.clarify || 'Maksud kamu soal repo/kode Wakaru ini, atau hal lain?'
+      if (!ctx.isOwner) {
+        return ctx.reply(question + '\n\nCoba jelasin lebih spesifik ya (maksudnya soal fitur/kode Wakaru, atau ngobrol biasa).')
+      }
+      const options = [
+        { id: 'repo', label: 'Kode/repo Wakaru', value: `@repo ${q}` },
+        { id: 'chat', label: 'Chat biasa', value: `@chat ${q}` },
+        { id: 'cancel', label: 'Batal', value: '__cancel__' },
+      ]
+      setPendingAiAsk(ctx.chat, ctx.sender, { question, options })
+      const rows = options.map((o) => ({
+        title: o.label,
+        description: o.id === 'repo' ? 'Baca/edit kode project ini' : o.id === 'chat' ? 'Jawab tanpa mode repo' : 'Abaikan pertanyaan ini',
+        id: `aiask:${o.id}`,
+      }))
+      try {
+        await ctx.sendLegacyList({
+          text: question,
+          buttonText: 'Pilih jawaban',
+          footer: 'Balas angka 1-3 juga bisa',
+          sections: [{ title: 'Maksudnya?', rows }],
+        })
+        return
+      } catch {
+        try {
+          await ctx.sendButtons(
+            options.map((o) => ({ id: `aiask:${o.id}`, text: o.label })),
+            question,
+            'Pilih satu opsi',
+          )
+          return
+        } catch {
+          clearPendingAiAsk(ctx.chat, ctx.sender)
+          return ctx.reply(question + '\n\n1. Kode/repo Wakaru\n2. Chat biasa\n3. Batal\n\nBalas angka, atau pakai `@repo ...` / `@chat ...`.')
+        }
+      }
     }
 
     const imageSearchReq = isImageRequest(query)
