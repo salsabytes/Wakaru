@@ -88,7 +88,7 @@ Send **`.menu`** in WhatsApp for the live, up-to-date list.
 | Category | Examples |
 |---|---|
 | AI / chat | `.ai`, `.menu`, `.wiki`, `.setlang`, `.remind`, `.afk` |
-| Media / stickers | `.sticker`, `.toimg`, `.brat`, `.toaudio`, `.hd` |
+| Media / stickers | `.sticker`, `.toimg`, `.brat`, `.toaudio`, `.hd`, `.iqc` |
 | Downloaders | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.soundcloud`, `.spotify`, `.twitter` |
 | Group | `.kick`, `.promote`, `.demote`, `.add`, `.hidetag`, `.antilink`, `.antidelete`, `.welcome`, `.goodbye` |
 | Games | `.family100` |

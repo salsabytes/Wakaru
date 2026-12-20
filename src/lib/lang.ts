@@ -153,6 +153,14 @@ const STRINGS: Record<string, Record<string, string>> = {
     hdFailed: 'hd gagal 😢 — fotonya mungkin rusak atau formatnya aneh',
     bratUsage: 'kasih teksnya dong — mis. .brat halo dunia 🐸',
     bratFailed: 'brat gagal 😢 — coba teks yang lebih pendek',
+    iqcUsage:
+      '🖼️ iqc — gambar chat iPhone ala kutipan WhatsApp (jam WIB).\n' +
+      '• `.iqc Halo semua`\n' +
+      '• tema: `.iqc -hitam Halo` · `-aurora` · `-pink` · `-gelap`\n' +
+      '• opsi: `-me` (bubble kanan) · `-jam 21.30` · `-hd` · `-webp`\n' +
+      '• reply pesan + `.iqc Oke siap` → otomatis jadi kutipan\n' +
+      '• manual: `.iqc teks | Nama | pesan dikutip`',
+    iqcFailed: 'iqc gagal 😢 — {msg}',
     wikiUsage: 'kasih katanya dong — mis. {prefix}wiki soekarno 📖',
     wikiNotFound: 'nggak nemu artikel buat "{query}" 😢 coba kata kunci lain',
     wikiFailed: 'wiki gagal 😢 — coba lagi ntar ya',
@@ -302,6 +310,14 @@ const STRINGS: Record<string, Record<string, string>> = {
     hdFailed: 'hd failed 😢 — that photo may be corrupt or an odd format',
     bratUsage: 'give me some text — e.g. .brat hello world 🐸',
     bratFailed: 'brat failed 😢 — try shorter text',
+    iqcUsage:
+      '🖼️ iqc — iPhone-style WhatsApp quote image (WIB clock).\n' +
+      '• `.iqc Hello everyone`\n' +
+      '• theme: `.iqc -hitam Hello` · `-aurora` · `-pink` · `-gelap`\n' +
+      '• flags: `-me` (right bubble) · `-jam 21.30` · `-hd` · `-webp`\n' +
+      '• reply a message + `.iqc On it` → becomes the quote\n' +
+      '• manual: `.iqc text | Name | quoted message`',
+    iqcFailed: 'iqc failed 😢 — {msg}',
     wikiUsage: 'give me a query — e.g. {prefix}wiki soekarno 📖',
     wikiNotFound: 'no article found for "{query}" 😢 try another keyword',
     wikiFailed: 'wiki failed 😢 — try again later',

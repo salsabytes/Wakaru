@@ -88,7 +88,7 @@ Kirim **`.menu`** di WhatsApp untuk daftar command terbaru.
 | Kategori | Contoh |
 |---|---|
 | AI / chat | `.ai`, `.menu`, `.wiki`, `.setlang`, `.remind`, `.afk` |
-| Media / stiker | `.sticker`, `.toimg`, `.brat`, `.toaudio`, `.hd` |
+| Media / stiker | `.sticker`, `.toimg`, `.brat`, `.toaudio`, `.hd`, `.iqc` |
 | Downloader | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.soundcloud`, `.spotify`, `.twitter` |
 | Grup | `.kick`, `.promote`, `.demote`, `.add`, `.hidetag`, `.antilink`, `.antidelete`, `.welcome`, `.goodbye` |
 | Game | `.family100` |
