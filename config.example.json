@@ -12,7 +12,6 @@
   "stickerPack": "Wakaru",
   "stickerAuthor": "buatan gweh",
   "pixivLoliconApi": "https://api.lolicon.app",
-  "pixivHibiApi": "https://hibiapi.getloli.com/api",
   "updateChannel": "master",
   "markOnline": true
 }

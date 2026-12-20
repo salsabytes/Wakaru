@@ -1,6 +1,5 @@
 import { cfg } from '../config.ts'
 import { fetchWithTimeout } from './http.ts'
-import { logger } from '../logger.ts'
 
 export interface PixivWork {
   pid: number
@@ -21,12 +20,12 @@ export interface PixivQuery {
 
 const ADULT_TAGS = new Set(['r-18', 'r-18g', 'r18', 'r18g'])
 
-export const hasAdultTag = (tags: string[]): boolean =>
+const hasAdultTag = (tags: string[]): boolean =>
   tags.some((tag) => ADULT_TAGS.has(tag.trim().toLowerCase()))
 
-// safe mode drops anything adult-tagged even when the upstream claims it is
-// safe (Lolicon r18=0 still leaks R-18-tagged works); --r18 keeps only adult
-export const filterRating = (works: PixivWork[], r18: boolean): PixivWork[] =>
+// mode aman tetap buang yang bertag R-18, soalnya Lolicon r18=0 masih bocor
+// kalau --r18 kebalikannya, cuma ambil yang dewasa
+const filterRating = (works: PixivWork[], r18: boolean): PixivWork[] =>
   works.filter((w) => (r18 ? w.adult || hasAdultTag(w.tags) : !w.adult && !hasAdultTag(w.tags)))
 
 export const parsePixivArgs = (text: string): PixivQuery => {
@@ -52,8 +51,7 @@ export const parsePixivArgs = (text: string): PixivQuery => {
   return { query: query.join(' '), r18, tags, count }
 }
 
-// anti-duplicate is per chat only: the same work may still appear in another
-// group, it just should not repeat back-to-back in the chat that saw it
+// anti duplikat per chat saja, grup lain tetap boleh dapat gambar yang sama
 const seenByChat = new Map<string, Map<number, number>>()
 const SEEN_TTL_MS = 10 * 60_000
 
@@ -88,10 +86,11 @@ interface LoliconItem {
   urls?: { original?: string; regular?: string }
 }
 
-const loliconSearch = async (q: PixivQuery): Promise<PixivWork[]> => {
+// sumbernya Lolicon saja, tidak pakai sumber lain
+export const searchPixiv = async (q: PixivQuery): Promise<PixivWork[]> => {
   const base = cfg('pixivLoliconApi', 'https://api.lolicon.app').replace(/\/$/, '')
-  // Lolicon matches tags, not free text, so the query words become tags;
-  // fall back to the first word, then to untagged, when that is too narrow
+  // Lolicon carinya pakai tag, jadi kata kuncinya dijadikan tag dulu
+  // kalau hasilnya kurang, coba kata pertama saja lalu tanpa tag
   const keywordTags = q.query.toLowerCase().split(/\s+/).filter(Boolean)
   const attempts = [ [...q.tags, ...keywordTags], [...q.tags, ...keywordTags.slice(0, 1)], q.tags ]
   const tried = new Set<string>()
@@ -122,47 +121,3 @@ const loliconSearch = async (q: PixivQuery): Promise<PixivWork[]> => {
   return []
 }
 
-interface HibiIllust {
-  id?: number
-  title?: string
-  x_restrict?: number
-  user?: { name?: string }
-  tags?: Array<{ name?: string; translated_name?: string | null }>
-  image_urls?: { large?: string; medium?: string }
-  meta_single_page?: { original_image_url?: string }
-}
-
-const hibiSearch = async (q: PixivQuery): Promise<PixivWork[]> => {
-  const base = cfg('pixivHibiApi', 'https://hibiapi.getloli.com/api').replace(/\/$/, '')
-  const word = [q.query, ...q.tags].filter(Boolean).join(' ')
-  const params = new URLSearchParams({ word })
-  const json = await getJSON<{ illusts?: HibiIllust[] }>(`${base}/search?${params}`)
-  const works = (json.illusts ?? []).flatMap((item): PixivWork[] => {
-    const imageUrl = item.image_urls?.large || item.image_urls?.medium || item.meta_single_page?.original_image_url || ''
-    if (!item.id || !imageUrl) return []
-    const tags = (item.tags ?? []).flatMap((tag) => [tag.name, tag.translated_name].filter((t): t is string => !!t))
-    return [{
-      pid: item.id,
-      title: item.title || 'Pixiv',
-      author: item.user?.name || '',
-      tags,
-      adult: (item.x_restrict ?? 0) > 0,
-      imageUrl,
-      pageUrl: `https://www.pixiv.net/artworks/${item.id}`,
-    }]
-  })
-  return filterRating(works, q.r18)
-}
-
-// Lolicon is the primary source; HibiAPI only runs when Lolicon errors or
-// returns nothing usable, so a dead primary never breaks the command
-export const searchPixiv = async (q: PixivQuery): Promise<PixivWork[]> => {
-  try {
-    const works = await loliconSearch(q)
-    if (works.length) return works
-    logger.warn('pixiv: lolicon returned no usable works, trying hibiapi')
-  } catch (e) {
-    logger.warn('pixiv: lolicon failed, trying hibiapi:', (e as Error).message)
-  }
-  return hibiSearch(q)
-}

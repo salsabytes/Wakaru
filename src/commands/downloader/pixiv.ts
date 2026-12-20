@@ -4,8 +4,7 @@ import { fetchBuffer, UA } from '../../lib/api/http.ts'
 import { logger } from '../../lib/logger.ts'
 import { tx } from '../../lib/lang.ts'
 
-// pximg rejects hotlinks without a pixiv referer, so images are downloaded
-// here and sent as buffers instead of letting WA fetch the CDN url
+// pximg nolak kalau tanpa referer pixiv, jadi gambarnya diunduh dulu di sini
 const download = (work: PixivWork): Promise<Buffer> =>
   fetchBuffer(work.imageUrl, { headers: { 'User-Agent': UA, Referer: 'https://www.pixiv.net/' } })
 
@@ -20,11 +19,11 @@ export default {
   run: async (ctx: CommandContext) => {
     const q = parsePixivArgs(ctx.text)
     if (!q.query && !q.tags.length) return ctx.reply(await tx('pixivUsage', { prefix: ctx.prefix }))
+    await ctx.react('⏳').catch(() => {})
     try {
-      await ctx.react('⏳').catch(() => {})
       const found = await searchPixiv(q)
-      // prefer works this chat has not seen lately, but never answer empty
-      // just because everything found was already shown here
+      // utamakan yang belum muncul di chat ini, tapi kalau semua sudah pernah
+      // tetap dikirim saja daripada balas kosong
       const fresh = filterUnseen(ctx.chat, found)
       const works = (fresh.length ? fresh : found).slice(0, q.count)
       if (!works.length) return ctx.reply(await tx('pixivNotFound', { query: q.query || q.tags.join(' ') }))
@@ -34,7 +33,7 @@ export default {
       if (!ready.length) throw new Error('pixiv: no image downloaded')
       rememberSeen(ctx.chat, ready.map((r) => r.work))
 
-      // carousel needs 2-10 cards; a single work is sent as a normal image
+      // carousel minimal 2 gambar, kalau cuma 1 kirim gambar biasa saja
       if (ready.length === 1) {
         await ctx.sendImage(ready[0].image, caption(ready[0].work))
         return
@@ -49,7 +48,7 @@ export default {
         })),
       })
     } catch (e) {
-      logger.warn('pixiv search failed:', (e as Error).message)
+      logger.warn('pixiv download failed:', (e as Error).message)
       await ctx.reply(await tx('pixivFailed'))
     }
   },
