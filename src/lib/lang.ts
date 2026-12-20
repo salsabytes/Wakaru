@@ -164,6 +164,15 @@ const STRINGS: Record<string, Record<string, string>> = {
     wikiUsage: 'kasih katanya dong — mis. {prefix}wiki soekarno 📖',
     wikiNotFound: 'nggak nemu artikel buat "{query}" 😢 coba kata kunci lain',
     wikiFailed: 'wiki gagal 😢 — coba lagi ntar ya',
+    pixivUsage:
+      '🎨 *Pixiv* — cari ilustrasi dari Pixiv\n' +
+      '• `{prefix}pixiv alya kujou` — cari aman (default)\n' +
+      '• `{prefix}pixiv alya kujou --r18` — khusus R-18\n' +
+      '• `{prefix}pixiv --tag maid --jumlah 3` — filter tag/genre, jumlah 1-10\n' +
+      'opsi: `--r18` · `--aman` · `--tag <tag>` · `--genre <genre>` · `--jumlah <n>`',
+    pixivResult: '🎨 hasil Pixiv buat *"{query}"* — {n} gambar:',
+    pixivNotFound: 'nggak nemu ilustrasi buat "{query}" 😢 coba kata kunci atau tag lain',
+    pixivFailed: 'pixiv gagal 😢 — coba lagi ntar ya',
     groupOnly: 'command ini khusus grup ya 📛',
     groupStatusUsage:
       '📸 kirim foto/video dengan caption {prefix}groupstatus, atau reply foto/video pake {prefix}swgc — teks doang juga bisa: {prefix}swgc <teks>',
@@ -321,6 +330,15 @@ const STRINGS: Record<string, Record<string, string>> = {
     wikiUsage: 'give me a query — e.g. {prefix}wiki soekarno 📖',
     wikiNotFound: 'no article found for "{query}" 😢 try another keyword',
     wikiFailed: 'wiki failed 😢 — try again later',
+    pixivUsage:
+      '🎨 *Pixiv* — search Pixiv illustrations\n' +
+      '• `{prefix}pixiv alya kujou` — safe search (default)\n' +
+      '• `{prefix}pixiv alya kujou --r18` — R-18 only\n' +
+      '• `{prefix}pixiv --tag maid --jumlah 3` — tag/genre filter, count 1-10\n' +
+      'flags: `--r18` · `--aman` · `--tag <tag>` · `--genre <genre>` · `--jumlah <n>`',
+    pixivResult: '🎨 Pixiv results for *"{query}"* — {n} images:',
+    pixivNotFound: 'no illustrations found for "{query}" 😢 try another keyword or tag',
+    pixivFailed: 'pixiv failed 😢 — try again later',
     groupOnly: 'this command works in groups only 📛',
     groupStatusUsage:
       '📸 send a photo/video with the {prefix}groupstatus caption, or reply to one with {prefix}swgc — text only works too: {prefix}swgc <text>',
