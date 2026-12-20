@@ -39,6 +39,27 @@ export interface WakafyStreamEvent {
 
 const mediaType = (kind?: string): WakafyMedia['type'] => (kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'image')
 
+// Pull the message out of {"error":"..."} bodies. They can hold escaped quotes
+// or newlines, and fetchBuffer may cut them short.
+const jsonError = (snippet: string): string => {
+  const strict = snippet.match(/"error"\s*:\s*"((?:[^"\\]|\\.)*)"/)?.[1]
+  if (strict !== undefined) {
+    try {
+      return JSON.parse(`"${strict}"`) as string
+    } catch {
+      return strict
+    }
+  }
+  const partial = snippet.match(/"error"\s*:\s*"([\s\S]+)/)?.[1]
+  if (!partial) return ''
+  // Drop the stack trace, then unescape the quotes.
+  return partial
+    .split(/\\[nr]/)[0]
+    .replace(/\\(["\\/])/g, '$1')
+    .replace(/\\+$/, '')
+    .trim()
+}
+
 // tiny SDK for our own API â€” auth, errors, and titles handled once here,
 // callers just pick json (metadata), file (bytes), or media (link â†’ files)
 export const wakafy = {
@@ -70,7 +91,7 @@ export const wakafy = {
     const htmlMsg = html
       ? (snippet.match(/<h1[^>]*>([^<]+)</i)?.[1] || snippet.match(/<title[^>]*>([^<]+)</i)?.[1] || '').trim()
       : ''
-    const msg = htmlMsg || snippet.match(/"error"\s*:\s*"([^"]+)"/)?.[1] || (html ? '' : snippet)
+    const msg = htmlMsg || jsonError(snippet) || (html ? '' : snippet)
     switch (status) {
       case 400:
         return new Error(msg || 'bad url')
