@@ -20,30 +20,14 @@ export const parseCosplayArgs = (text: string): CosplayQuery => {
   for (let i = 0; i < words.length; i++) {
     const word = words[i]
     const [flag, inline] = word.split(/=(.*)/s, 2) as [string, string | undefined]
+    const value = () => inline ?? words[++i] ?? ''
     if (flag === '--help' || flag === '-h') help = true
     else if (flag === '--jumlah' || flag === '--count' || flag === '-n') {
-      const n = Math.round(Number(inline ?? words[++i] ?? ''))
+      const n = Math.round(Number(value()))
       if (Number.isFinite(n)) count = Math.min(10, Math.max(1, n))
     } else query.push(word)
   }
   return { query: query.join(' '), count, help }
-}
-
-// anti duplikat per chat saja, grup lain tetap boleh dapat foto yang sama
-const seenByChat = new Map<string, Map<number, number>>()
-const SEEN_TTL_MS = 10 * 60_000
-
-export const filterUnseenCosplay = (chat: string, photos: CosplayPhoto[], now = Date.now()): CosplayPhoto[] => {
-  const seen = seenByChat.get(chat)
-  if (!seen) return photos
-  for (const [id, at] of seen) if (now - at > SEEN_TTL_MS) seen.delete(id)
-  return photos.filter((p) => !seen.has(p.id))
-}
-
-export const rememberSeenCosplay = (chat: string, photos: CosplayPhoto[], now = Date.now()): void => {
-  let seen = seenByChat.get(chat)
-  if (!seen) seenByChat.set(chat, (seen = new Map()))
-  for (const p of photos) seen.set(p.id, now)
 }
 
 interface SafebooruItem {
@@ -77,9 +61,10 @@ export const searchCosplay = async (q: CosplayQuery): Promise<CosplayPhoto[]> =>
   const items = (await res.json()) as SafebooruItem[]
   return items.flatMap((item): CosplayPhoto[] => {
     const imageUrl = item.sample_url || item.file_url || ''
-    if (!item.id || !imageUrl) return []
-    if (item.rating !== 'general') return []
+    if (!item.id || !imageUrl || item.rating !== 'general') return []
     if (!(item.tags ?? '').split(/\s+/).includes('cosplay_photo')) return []
-    return [{ id: item.id, imageUrl, sourceUrl: item.source || '' }]
+    // sumber asli kadang kosong, pakai halaman postingannya saja
+    const sourceUrl = item.source || `https://safebooru.org/index.php?page=post&s=view&id=${item.id}`
+    return [{ id: item.id, imageUrl, sourceUrl }]
   })
 }
