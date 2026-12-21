@@ -68,6 +68,11 @@ pub enum MalformedKind {
     LatmConfig,
     LatmMux,
     Sbr,
+    SbrQmf,
+    SbrFreqBand,
+    SbrGrid,
+    SbrHuff,
+    SbrExtension,
     Ps,
     Syntax,
 }
@@ -236,6 +241,11 @@ impl fmt::Display for MalformedKind {
             Self::LatmConfig => "aac: LATM config out of range",
             Self::LatmMux => "aac: LATM missing StreamMuxConfig",
             Self::Sbr => "aac: SBR payload invalid",
+            Self::SbrQmf => "aac: SBR QMF invalid",
+            Self::SbrFreqBand => "aac: SBR frequency table invalid",
+            Self::SbrGrid => "aac: SBR grid invalid",
+            Self::SbrHuff => "aac: SBR Huffman invalid",
+            Self::SbrExtension => "aac: SBR extension payload invalid",
             Self::Ps => "aac: PS data invalid",
             Self::Syntax => "aac: malformed syntax",
         };
@@ -360,11 +370,11 @@ impl From<EngineError> for AacError {
             EngineError::LatmUnsupportedFrameLengthType => {
                 Self::Unsupported(U::LatmFrameLengthType)
             }
-            EngineError::SbrQmfInvalid
-            | EngineError::SbrFreqBandInvalid
-            | EngineError::SbrGridInvalid
-            | EngineError::SbrHuffInvalid
-            | EngineError::ExtensionPayloadInvalid => Self::Malformed(M::Sbr),
+            EngineError::SbrQmfInvalid => Self::Malformed(M::SbrQmf),
+            EngineError::SbrFreqBandInvalid => Self::Malformed(M::SbrFreqBand),
+            EngineError::SbrGridInvalid => Self::Malformed(M::SbrGrid),
+            EngineError::SbrHuffInvalid => Self::Malformed(M::SbrHuff),
+            EngineError::ExtensionPayloadInvalid => Self::Malformed(M::SbrExtension),
             EngineError::PsDataInvalid => Self::Malformed(M::Ps),
             EngineError::UnsupportedExtensionSbr(t) | EngineError::UnsupportedExtensionType(t) => {
                 Self::Unsupported(U::Extension(t))

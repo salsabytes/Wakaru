@@ -44,8 +44,9 @@ pub const T_HF_GEN: usize = 8;
 /// The §4.6.18.6.2 relaxation parameter `εInv`.
 pub const EPS_INV: f64 = 1e-6;
 
-/// Spec says ≤ 5, but real HE-AACv2 streams need 6. FFmpeg allows it too.
-pub const MAX_PATCHES: usize = 6;
+/// Spec says ≤ 5, but real streams need more patches (6+ seen in the wild).
+/// The band geometry allows at most one patch per target subband (64).
+pub const MAX_PATCHES: usize = 64;
 
 /// The §4.6.18.6.3 / Figure 4.48 patch layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -743,6 +744,18 @@ mod tests {
         let borders = p.borders(bands.k_x);
         assert_eq!(borders[0], bands.k_x);
         assert!(*borders.last().unwrap() <= bands.k_x + bands.m);
+    }
+
+    /// Some legal header geometries build more than the spec's five patches.
+    #[test]
+    fn patch_builder_allows_more_than_six_patches() {
+        let fs_sbr = 24_000;
+        let k0 = crate::engine::sbr_freq_bands::k0(fs_sbr, 0).unwrap();
+        let k2 = crate::engine::sbr_freq_bands::k2(fs_sbr, 13, k0).unwrap();
+        let fm = crate::engine::sbr_freq_bands::master_table(k0, k2, 2, false).unwrap();
+        let bands = HiLoTables::derive(&fm, 0, 2).unwrap();
+        let p = build_patches(&fm, k0, bands.k_x, bands.m, fs_sbr).unwrap();
+        assert_eq!(p.num_patches(), 7);
     }
 
     /// Build a slot-major XLow whose band `k` carries an exact
