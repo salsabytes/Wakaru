@@ -11,5 +11,9 @@ opus-pure = "0.2"
 # 5.1 and HE-AAC (SBR/PS) that phone videos carry. Zero deps, pure Rust.
 syom = "0.10"
 
+# Local syom fork: allow 6 SBR patches, as real HE-AACv2 streams need them.
+[patch.crates-io]
+syom = { path = "vendor/syom" }
+
 [profile.release]
 strip = true
