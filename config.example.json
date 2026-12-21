@@ -11,6 +11,7 @@
   "aiFree": "off",
   "stickerPack": "Wakaru",
   "stickerAuthor": "buatan gweh",
+  "pixivLoliconApi": "https://api.lolicon.app",
   "updateChannel": "master",
   "markOnline": true
 }
