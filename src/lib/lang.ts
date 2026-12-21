@@ -173,12 +173,6 @@ const STRINGS: Record<string, Record<string, string>> = {
     pixivResult: '🎨 hasil Pixiv buat *"{query}"* — {n} gambar:',
     pixivNotFound: 'nggak nemu ilustrasi buat "{query}" 😢 coba kata kunci atau tag lain',
     pixivFailed: 'pixiv gagal 😢 — coba lagi ntar ya',
-    cosplayUsage:
-      '📸 *Cosplay* — foto cosplay acak yang aman\n' +
-      '• `{prefix}cosplay` — 3 foto acak\n' +
-      '• `{prefix}cosplay --jumlah 5` — jumlah 1-10\n' +
-      '• `{prefix}cosplay rem` — cari karakter tertentu\n' +
-      'opsi: `--jumlah <n>`',
     cosplayResult: '📸 cosplay buat kamu — {n} foto:',
     cosplayNotFound: 'nggak nemu cosplay buat "{query}" 😢 coba kata lain',
     cosplayFailed: 'cosplay gagal 😢 — coba lagi ntar ya',
@@ -348,12 +342,6 @@ const STRINGS: Record<string, Record<string, string>> = {
     pixivResult: '🎨 Pixiv results for *"{query}"* — {n} images:',
     pixivNotFound: 'no illustrations found for "{query}" 😢 try another keyword or tag',
     pixivFailed: 'pixiv failed 😢 — try again later',
-    cosplayUsage:
-      '📸 *Cosplay* — random safe cosplay photos\n' +
-      '• `{prefix}cosplay` — 3 random photos\n' +
-      '• `{prefix}cosplay --jumlah 5` — count 1-10\n' +
-      '• `{prefix}cosplay rem` — search a character\n' +
-      'flags: `--jumlah <n>`',
     cosplayResult: '📸 cosplay for you — {n} photos:',
     cosplayNotFound: 'no cosplay found for "{query}" 😢 try another word',
     cosplayFailed: 'cosplay failed 😢 — try again later',
