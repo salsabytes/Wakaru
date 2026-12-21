@@ -19,7 +19,8 @@ interface SafebooruItem {
 export const searchCosplay = async (query: string): Promise<CosplayPhoto[]> => {
   const tags = ['cosplay_photo', 'rating:general', 'sort:random']
   // kata kunci dijadikan tag, spasi diganti garis bawah seperti tag aslinya
-  if (query) tags.push(query.toLowerCase().replace(/\s+/g, '_'))
+  // bintang di akhir biar nama pendek tetap ketemu, mis. rem ke rem_(re:zero)
+  if (query) tags.push(`${query.toLowerCase().replace(/\s+/g, '_')}*`)
   const params = new URLSearchParams({
     page: 'dapi',
     s: 'post',
@@ -33,7 +34,9 @@ export const searchCosplay = async (query: string): Promise<CosplayPhoto[]> => {
     timeout: 20_000,
   })
   if (!res.ok) throw new Error(`cosplay http ${res.status}`)
-  const items = (await res.json()) as SafebooruItem[]
+  // hasil kosong dibalas badan kosong, bukan json
+  const text = await res.text()
+  const items = (text ? JSON.parse(text) : []) as SafebooruItem[]
   return items.flatMap((m): CosplayPhoto[] => {
     const imageUrl = m.sample_url || m.file_url || ''
     if (!m.id || !imageUrl || m.rating !== 'general') return []
