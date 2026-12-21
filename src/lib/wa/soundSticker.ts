@@ -17,12 +17,14 @@
 // ponytail: receiving sound stickers is NOT handled — they decode as empty
 // messages until WAProto gains field 134. Adding that means patching `decode`
 // too; do it together with an unwrap in serialize.ts.
-import { type WAMessage, type WASocket, generateWAMessageFromContent, prepareWAMessageMedia, proto } from 'baileys'
+import { createCipheriv, createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { type WAMessage, type WASocket, generateWAMessageFromContent, getMediaKeys, prepareWAMessageMedia, proto } from 'baileys'
 import { logger } from '../logger.ts'
 
 const AUDIO_MIMETYPE = 'audio/ogg; codecs=opus'
 const FIELD_AUDIO_STICKER = 134
 const FIELD_STICKER_AUDIO = 26
+const SIDECAR_CHUNK = 64 * 1024
 
 type StickerWithSound = proto.Message.IStickerMessage & { soundAudio?: proto.Message.IAudioMessage }
 
@@ -115,6 +117,115 @@ const webpMeta = (buf: Buffer): { width?: number; height?: number; isAnimated?: 
   return {}
 }
 
+type Chunk = { type: string; data: Buffer }
+
+const readChunks = (webp: Buffer): Chunk[] => {
+  const chunks: Chunk[] = []
+  let i = 12
+  while (i + 8 <= webp.length) {
+    const size = webp.readUInt32LE(i + 4)
+    const start = i + 8
+    if (start + size > webp.length) break
+    chunks.push({ type: webp.toString('ascii', i, i + 4), data: webp.subarray(start, start + size) })
+    i = start + size + (size & 1)
+  }
+  return chunks
+}
+
+const webpChunk = (type: string, data: Buffer): Buffer => {
+  const head = Buffer.alloc(8)
+  head.write(type, 0, 'ascii')
+  head.writeUInt32LE(data.length, 4)
+  return data.length & 1 ? Buffer.concat([head, data, Buffer.alloc(1)]) : Buffer.concat([head, data])
+}
+
+const riffWebp = (chunks: Buffer[]): Buffer => {
+  const body = Buffer.concat(chunks)
+  const head = Buffer.alloc(12)
+  head.write('RIFF', 0, 'ascii')
+  head.writeUInt32LE(4 + body.length, 4)
+  head.write('WEBP', 8, 'ascii')
+  return Buffer.concat([head, body])
+}
+
+const frameSize = (type: string, data: Buffer): { width: number; height: number; alpha: boolean } | undefined => {
+  if (type === 'VP8 ' && data.length >= 10) {
+    return { width: data.readUInt16LE(6) & 0x3fff, height: data.readUInt16LE(8) & 0x3fff, alpha: false }
+  }
+  if (type === 'VP8L' && data.length >= 5) {
+    const bits = data.readUInt32LE(1)
+    return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1, alpha: (bits & (1 << 28)) !== 0 }
+  }
+  return undefined
+}
+
+// iPhone only plays the sound of an animated sticker, so a still image is
+// wrapped in a one-frame animation lasting as long as the audio.
+export const animateSoundSticker = (webp: Buffer, seconds: number): Buffer => {
+  if (webp.length < 12 || webp.toString('ascii', 0, 4) !== 'RIFF' || webp.toString('ascii', 8, 12) !== 'WEBP') return webp
+  const chunks = readChunks(webp)
+  const vp8x = chunks.find((c) => c.type === 'VP8X')
+  if (chunks.some((c) => c.type === 'ANMF') || (vp8x && vp8x.data.length > 0 && (vp8x.data[0] & 0x02) !== 0)) return webp
+
+  const image = chunks.find((c) => c.type === 'VP8 ' || c.type === 'VP8L')
+  const size = image && frameSize(image.type, image.data)
+  if (!image || !size) return webp
+
+  const hasHeader = !!vp8x && vp8x.data.length >= 10
+  const width = hasHeader ? vp8x.data.readUIntLE(4, 3) + 1 : size.width
+  const height = hasHeader ? vp8x.data.readUIntLE(7, 3) + 1 : size.height
+  const alpha = chunks.find((c) => c.type === 'ALPH')
+  const icc = chunks.find((c) => c.type === 'ICCP')
+  const exif = chunks.find((c) => c.type === 'EXIF')
+  const hasAlpha = !!alpha || size.alpha || (hasHeader && (vp8x.data[0] & 0x10) !== 0)
+
+  const header = Buffer.alloc(10)
+  header[0] = 0x02 | (hasAlpha ? 0x10 : 0) | (icc ? 0x20 : 0) | (exif ? 0x08 : 0)
+  header.writeUIntLE(width - 1, 4, 3)
+  header.writeUIntLE(height - 1, 7, 3)
+
+  const anim = Buffer.alloc(6)
+  const frame = Buffer.alloc(16)
+  frame.writeUIntLE(width - 1, 6, 3)
+  frame.writeUIntLE(height - 1, 9, 3)
+  frame.writeUIntLE(Math.min(0xffffff, Math.max(1, Math.round(seconds * 1000))), 12, 3)
+  frame[15] = 0x02 // no blending
+
+  const frameData = Buffer.concat([
+    ...(alpha ? [webpChunk('ALPH', alpha.data)] : []),
+    webpChunk(image.type, image.data),
+  ])
+  const out = [
+    webpChunk('VP8X', header),
+    webpChunk('ANIM', anim),
+    webpChunk('ANMF', Buffer.concat([frame, frameData])),
+  ]
+  if (icc) out.push(webpChunk('ICCP', icc.data))
+  if (exif) out.push(webpChunk('EXIF', exif.data))
+  return riffWebp(out)
+}
+
+// HMAC of every 64 KiB encrypted block, so streaming clients (iOS) can verify
+// what they download before playing it.
+export const audioSidecar = async (audio: Buffer, mediaKey: Uint8Array, fileEncSha256: Uint8Array): Promise<Buffer> => {
+  const { iv, cipherKey, macKey } = await getMediaKeys(Buffer.from(mediaKey), 'audio')
+  if (!iv || !cipherKey || !macKey) throw new Error('audio media keys missing')
+  const cipher = createCipheriv('aes-256-cbc', cipherKey, iv)
+  const encrypted = Buffer.concat([cipher.update(audio), cipher.final()])
+  const mac = createHmac('sha256', macKey).update(iv).update(encrypted).digest().subarray(0, 10)
+  const hash = createHash('sha256').update(encrypted).update(mac).digest()
+  if (hash.length !== fileEncSha256.length || !timingSafeEqual(hash, Buffer.from(fileEncSha256))) {
+    throw new Error('audio does not match its uploaded media key')
+  }
+  const parts: Buffer[] = []
+  for (let start = 0; start < encrypted.length; start += SIDECAR_CHUNK) {
+    const previous = start === 0 ? iv : encrypted.subarray(start - 16, start)
+    const chunk = encrypted.subarray(start, start + SIDECAR_CHUNK)
+    parts.push(createHmac('sha256', macKey).update(previous).update(chunk).digest().subarray(0, 10))
+  }
+  return Buffer.concat(parts)
+}
+
 /** Uploads both media parts and relays a sound sticker. Throws on failure. */
 export const sendSoundSticker = async (sock: WASocket, chat: string, input: SoundStickerInput): Promise<void> => {
   // a false return means upstream Baileys grew the fields itself; the plain
@@ -122,18 +233,22 @@ export const sendSoundSticker = async (sock: WASocket, chat: string, input: Soun
   if (!ensureSoundStickerEncoding()) logger.warn('soundsticker: WAProto has native audioMessage support, encode patch skipped')
 
   const upload = sock.waUploadToServer
-  const stickerPart = await prepareWAMessageMedia({ sticker: input.sticker }, { upload, mediaTypeOverride: 'sticker' })
+  const sticker = animateSoundSticker(input.sticker, input.seconds)
+  const stickerPart = await prepareWAMessageMedia({ sticker }, { upload, mediaTypeOverride: 'sticker' })
   const audioPart = await prepareWAMessageMedia(
     { audio: input.audio, mimetype: AUDIO_MIMETYPE, seconds: input.seconds },
     { upload },
   )
-  if (!stickerPart?.stickerMessage || !audioPart?.audioMessage) throw new Error('media upload returned no message')
+  const audioMessage = audioPart?.audioMessage
+  if (!stickerPart?.stickerMessage || !audioMessage) throw new Error('media upload returned no message')
+  if (!audioMessage.mediaKey || !audioMessage.fileEncSha256) throw new Error('audio upload returned no keys')
+  audioMessage.streamingSidecar = await audioSidecar(input.audio, audioMessage.mediaKey, audioMessage.fileEncSha256)
 
   const content: proto.IMessage = {
     stickerMessage: {
       ...stickerPart.stickerMessage,
-      ...webpMeta(input.sticker),
-      soundAudio: audioPart.audioMessage,
+      ...webpMeta(sticker),
+      soundAudio: audioMessage,
     } as StickerWithSound,
   }
   const msg = generateWAMessageFromContent(chat, content, {

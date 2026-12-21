@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { proto } from 'baileys'
-import { ensureSoundStickerEncoding } from '../../../src/lib/wa/soundSticker.ts'
+import { createCipheriv, createHash, createHmac } from 'node:crypto'
+import { getMediaKeys, proto } from 'baileys'
+import { animateSoundSticker, audioSidecar, ensureSoundStickerEncoding } from '../../../src/lib/wa/soundSticker.ts'
 
 // Wire layout of a sound sticker, verified against real ones in the wild
 // (Baileys issue #2932): 134 { 1 { 26: StickerMessage { 24=0, 26: AudioMessage } } }
@@ -125,4 +126,84 @@ test('the nested deviceSentMessage copy is rewritten too', () => {
   const dsm = parse(parse(bytes)[0].data!)
   const inner = parse(dsm.find((f) => f.field === 2)!.data!)
   assert.deepEqual(inner.map((f) => f.field), [134], 'own devices must also get a sound sticker')
+})
+
+// --- iPhone compatibility ---------------------------------------------------
+// iOS silently ignores the sound on a still sticker and streaming players want
+// a per-chunk sidecar. Real photo stickers arrive static, so both must be
+// filled in before upload.
+
+const riffChunk = (fourcc: string, data: Buffer): Buffer => {
+  const head = Buffer.alloc(8)
+  head.write(fourcc, 0, 'ascii')
+  head.writeUInt32LE(data.length, 4)
+  return Buffer.concat([head, data, data.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0)])
+}
+
+const riffFile = (...chunks: Buffer[]): Buffer => {
+  const body = Buffer.concat(chunks)
+  const head = Buffer.alloc(12)
+  head.write('RIFF', 0, 'ascii')
+  head.writeUInt32LE(4 + body.length, 4)
+  head.write('WEBP', 8, 'ascii')
+  return Buffer.concat([head, body])
+}
+
+const readChunks = (webp: Buffer) => {
+  const out: Array<{ type: string; data: Buffer }> = []
+  for (let i = 12; i + 8 <= webp.length; ) {
+    const size = webp.readUInt32LE(i + 4)
+    out.push({ type: webp.toString('ascii', i, i + 4), data: webp.subarray(i + 8, i + 8 + size) })
+    i += 8 + size + (size & 1)
+  }
+  return out
+}
+
+test('a still sticker becomes a one-frame animation lasting as long as the sound', () => {
+  const exif = Buffer.from('{"sticker-pack-name":"Wakaru"}')
+  const vp8 = Buffer.alloc(30)
+  vp8.writeUInt16LE(0x01ff, 6)
+  vp8.writeUInt16LE(0x01ff, 8)
+  const still = riffFile(
+    riffChunk('VP8X', Buffer.from([0x08, 0, 0, 0, 0xff, 0x01, 0, 0xff, 0x01, 0])),
+    riffChunk('VP8 ', vp8),
+    riffChunk('EXIF', exif),
+  )
+
+  const animated = animateSoundSticker(still, 4)
+  const chunks = readChunks(animated)
+  assert.deepEqual(chunks.map((c) => c.type), ['VP8X', 'ANIM', 'ANMF', 'EXIF'])
+  assert.equal(chunks[0].data[0] & 0x02, 0x02, 'animation flag must be set')
+  assert.equal(chunks[0].data[0] & 0x08, 0x08, 'EXIF flag must stay set')
+  assert.equal(chunks[0].data.readUIntLE(4, 3) + 1, 512)
+  assert.equal(chunks[2].data.readUIntLE(12, 3), 4000, 'frame lasts the audio length')
+  assert.equal(chunks[3].data.toString(), exif.toString())
+  assert.equal(animateSoundSticker(animated, 4), animated, 'already animated is untouched')
+})
+
+test('audio sidecar signs each encrypted 64 KiB block', async () => {
+  const key = Buffer.alloc(32, 5)
+  const audio = Buffer.alloc(140_000, 7)
+  const { iv, cipherKey, macKey } = await getMediaKeys(key, 'audio')
+  assert.ok(iv && cipherKey && macKey)
+  const cipher = createCipheriv('aes-256-cbc', cipherKey, iv)
+  const encrypted = Buffer.concat([cipher.update(audio), cipher.final()])
+  const mac = createHmac('sha256', macKey).update(iv).update(encrypted).digest().subarray(0, 10)
+  const hash = createHash('sha256').update(encrypted).update(mac).digest()
+
+  const sidecar = await audioSidecar(audio, key, hash)
+  assert.equal(sidecar.length, 30, 'three 64 KiB blocks -> three 10-byte tags')
+  const first = createHmac('sha256', macKey)
+    .update(iv)
+    .update(encrypted.subarray(0, 64 * 1024))
+    .digest()
+    .subarray(0, 10)
+  const second = createHmac('sha256', macKey)
+    .update(encrypted.subarray(64 * 1024 - 16, 64 * 1024))
+    .update(encrypted.subarray(64 * 1024, 128 * 1024))
+    .digest()
+    .subarray(0, 10)
+  assert.deepEqual(sidecar.subarray(0, 10), first)
+  assert.deepEqual(sidecar.subarray(10, 20), second)
+  await assert.rejects(audioSidecar(audio, key, Buffer.alloc(32, 9)), /does not match/)
 })
