@@ -49,3 +49,17 @@ test('no source tree means the binary is not judged stale', () => {
   assert.equal(isStale(bin, src), false)
   rmSync(dir, { recursive: true, force: true })
 })
+
+test('changes in Cargo.toml, Cargo.lock or vendor also make it stale', () => {
+  const fresh = new Date('2026-03-01T00:00:00Z')
+  const older = new Date('2026-02-01T00:00:00Z')
+  for (const p of ['Cargo.toml', 'Cargo.lock', 'vendor/crate/src/lib.rs']) {
+    setup(fresh, older)
+    const file = join(dir, ...p.split('/'))
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(file, 'changed')
+    utimesSync(file, new Date('2026-04-01T00:00:00Z'), new Date('2026-04-01T00:00:00Z'))
+    assert.equal(isStale(bin, src), true, `${p} newer than the binary must rebuild`)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

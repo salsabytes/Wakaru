@@ -27,22 +27,36 @@ const SIDECARS = [
 
 const exe = (n: string): string => (win ? `${n}.exe` : n)
 
-const newest = (dir: string): number => {
+const newest = (path: string): number => {
+  try {
+    const st = statSync(path)
+    if (!st.isDirectory()) return st.mtimeMs
+  } catch {
+    return 0
+  }
   let m = 0
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name)
-    const t = e.isDirectory() ? newest(p) : statSync(p).mtimeMs
+  for (const e of readdirSync(path, { withFileTypes: true })) {
+    const t = newest(join(path, e.name))
     if (t > m) m = t
   }
   return m
+}
+
+// Everything cargo reads for a crate: src plus its manifest, lockfile and
+// vendored crates. Missing the last two let a stale binary survive a `git pull`.
+const crateInputs = (srcDir: string): string[] => {
+  const crate = join(srcDir, '..')
+  return [srcDir, join(crate, 'vendor'), join(crate, 'Cargo.toml'), join(crate, 'Cargo.lock')]
 }
 
 /** True when the binary predates its crate's source (or the source is gone). */
 export const isStale = (bin: string, srcDir: string): boolean => {
   try {
     if (!existsSync(bin)) return true
-    if (!existsSync(srcDir)) return false
-    return statSync(bin).mtimeMs < newest(srcDir)
+    const inputs = crateInputs(srcDir).filter((p) => existsSync(p))
+    if (!inputs.length) return false
+    const built = statSync(bin).mtimeMs
+    return inputs.some((p) => newest(p) > built)
   } catch {
     return false
   }
