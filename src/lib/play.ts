@@ -1,6 +1,6 @@
 import type { WAMessage } from 'baileys'
 import { searchYouTube, type YtResult } from './download/scrapers/index.ts'
-import { downloadYouTube } from './download/youtube-dl.ts'
+import { downloadYouTube, isWakafyGatewayError } from './download/youtube-dl.ts'
 import { oversizedDoc } from './wa/media.ts'
 import { withSlot, cooldownLeft } from './queue.ts'
 import { tx } from './lang.ts'
@@ -11,6 +11,10 @@ import { sendLegacyList } from './wa/buttons.ts'
 import type { SerializedMessage } from './wa/serialize.ts'
 
 export interface PendingPlay {
+  // Short token baked into every button id, so a tap on an older search
+  // can never act on the results of a newer one.
+  id: string
+  owner: string
   results: YtResult[]
   at: number
   // Tracks which result already showed format buttons, so repeat taps don't spam.
@@ -90,11 +94,19 @@ export function parsePick(text: string): { index: number; mode?: 'audio' | 'vide
   return { index: Number(m[1]) - 1, mode: m[2] === 'mp4' || m[2] === 'video' ? 'video' : m[2] ? 'audio' : undefined }
 }
 
-export function parseButtonPick(id: string): { index: number; mode?: 'audio' | 'video' } | undefined {
-  const m = id.match(/^play:(\d{1,2})(?::(mp3|mp4))?$/)
+export function parseButtonPick(
+  id: string,
+): { session?: string; index: number; mode?: 'audio' | 'video' } | undefined {
+  const m = id.match(/^play:([a-z0-9]+):(\d{1,2})(?::(mp3|mp4))?$/)
   if (!m) return undefined
-  return { index: Number(m[1]) - 1, mode: m[2] === 'mp4' ? 'video' : m[2] ? 'audio' : undefined }
+  return {
+    session: m[1],
+    index: Number(m[2]) - 1,
+    mode: m[3] === 'mp4' ? 'video' : m[3] ? 'audio' : undefined,
+  }
 }
+
+const newSessionId = (): string => Math.random().toString(36).slice(2, 10)
 
 export async function handlePlayPick(
   msg: WAMessage,
@@ -129,12 +141,19 @@ export async function handlePlayPick(
     }
     return false
   }
-  if (m.button?.id === 'play:cancel') {
+  if (m.button?.id === `play:${pick.id}:cancel`) {
     dropPlay(m.chat, sender)
     await send.text(await tx('playCancelled'))
     return true
   }
-  const choice = parseButtonPick(m.button?.id ?? '') ?? parsePick(m.text)
+  const buttonChoice = m.button?.id ? parseButtonPick(m.button.id) : undefined
+  if (isPlayButton && buttonChoice?.session !== pick.id) {
+    // Button from an older search (or the pre-session id format): never let
+    // it act on this search's results.
+    if (noteStale(m.chat, sender)) await send.text(await tx('stalePlay'))
+    return true
+  }
+  const choice = buttonChoice ?? parsePick(m.text)
   if (!choice) {
     if (textCancel) {
       dropPlay(m.chat, sender)
@@ -156,11 +175,11 @@ export async function handlePlayPick(
     pick.at = Date.now()
     await send.buttons(
       [
-        { id: `play:${choice.index + 1}:mp3`, text: '🎵 MP3' },
-        { id: `play:${choice.index + 1}:mp4`, text: '🎬 MP4' },
-        { id: 'play:cancel', text: '❌ Batal' },
+        { id: `play:${pick.id}:${choice.index + 1}:mp3`, text: '🎵 MP3' },
+        { id: `play:${pick.id}:${choice.index + 1}:mp4`, text: '🎬 MP4' },
+        { id: `play:${pick.id}:cancel`, text: '❌ Batal' },
       ],
-      await tx('pickFormat', { title: hit.title.slice(0, 80) }),
+      await tx('pickFormat', { who: pick.owner.split(/[:@]/)[0], title: hit.title.slice(0, 80) }),
       await tx('footer3min'),
     )
     return true
@@ -187,15 +206,15 @@ export async function handlePlayPick(
   } catch (err) {
     logger.error('play download error:', err)
     prunePending()
-    pending.set(`${m.chat}:${sender}`, { results: pick.results, at: Date.now() })
+    pending.set(`${m.chat}:${sender}`, { id: pick.id, owner: pick.owner, results: pick.results, at: Date.now() })
     await send.react('❌', msg.key).catch(() => {})
     const why = (err as Error).message
     const unavailable = /tidak tersedia|no disponible|not available|unsupported|422/i.test(why)
     if (unavailable && mode === 'audio') {
       await send.buttons(
         [
-          { id: `play:${choice.index + 1}:mp4`, text: '🎬 Coba MP4' },
-          { id: 'play:cancel', text: '❌ Batal' },
+          { id: `play:${pick.id}:${choice.index + 1}:mp4`, text: '🎬 Coba MP4' },
+          { id: `play:${pick.id}:cancel`, text: '❌ Batal' },
         ],
         await tx('playUnavailable'),
         await tx('footer3min'),
@@ -203,7 +222,11 @@ export async function handlePlayPick(
       return true
     }
     await send.text(
-      unavailable ? await tx('playUnavailable') : await tx('playFailed', { msg: why.slice(0, 300) }),
+      unavailable
+        ? await tx('playUnavailable')
+        : isWakafyGatewayError(err)
+          ? await tx('playGatewayFailed')
+          : await tx('playFailed', { msg: why.slice(0, 300) }),
     )
   }
   return true
@@ -220,11 +243,12 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
   if (!results.length) { await ctx.reply(await tx('noResults')); return }
   prunePending()
   clearStalePlayNotice(ctx.chat, ctx.sender)
-  pending.set(`${ctx.chat}:${ctx.sender}`, { results, at: Date.now() })
+  const session = newSessionId()
+  pending.set(`${ctx.chat}:${ctx.sender}`, { id: session, owner: ctx.sender, results, at: Date.now() })
   const numbered = results.map((r, i) => `${i + 1}. ${r.title.slice(0, 60)}`).join('\n')
   // Legacy listMessage (button that opens a list sheet), relayed with the
   // product_list biz node. Numbered results stay in the body so replying
-  // with a number also works. Taps return play:N via listResponseMessage.
+  // with a number also works. Taps return play:<session>:N via listResponseMessage.
   await sendLegacyList(ctx.sock, ctx.chat, {
     text: `${await tx('resultList', { query: query.slice(0, 80) })}\n${numbered}`,
     buttonText: '🎵 Pilih lagu',
@@ -238,10 +262,10 @@ export async function startPlay(ctx: CommandContext): Promise<void> {
           return {
             title: numbered.slice(0, 24),
             ...(numbered.length > 24 ? { description: r.title.slice(0, 72) } : {}),
-            id: `play:${i + 1}`,
+            id: `play:${session}:${i + 1}`,
           }
         }),
-        { title: '❌ Batal', id: 'play:cancel' },
+        { title: '❌ Batal', id: `play:${session}:cancel` },
       ],
     }],
   })

@@ -123,9 +123,11 @@ const STRINGS: Record<string, Record<string, string>> = {
     listFooter: 'nanti pilih format mp3/mp4, atau langsung balas nomor + format (mis. 2 mp4). 3 menit aja ya 😉',
     playCancelled: 'oke, dibatalin 👍 — ketik `.play <judul>` kapan aja buat cari lagi',
     outOfRange: 'nomornya cuma 1–5 aja ya 😉',
-    pickFormat: 'pilih format buat *{title}*',
+    pickFormat: '@{who}, pilih format buat *{title}*',
     footer3min: '3 menit aja ya 😉',
     playFailed: '❌ play failed: {msg}',
+    playGatewayFailed:
+      '❌ server download lagi timeout/gangguan. Daftar hasilnya masih aktif — balas nomor + format buat coba lagi ya, mis. *1 mp3*.',
     playUnavailable:
       '😖 sumbernya nggak bisa kasih file itu sekarang. Daftar hasilnya masih aktif — balas nomor lain ya, mis. *2 mp3*.',
     stickerUsage: 'reply ke foto/video/gif, atau kirim langsung pake .sticker 🛸 — nama pack optional: .sticker <pack>|<author> (mis. .sticker rawr|buatan gweh)',
@@ -292,9 +294,11 @@ const STRINGS: Record<string, Record<string, string>> = {
     listFooter: 'then pick mp3/mp4 format, or reply number + format (e.g. 2 mp4). 3 minutes only 😉',
     playCancelled: 'ok, cancelled 👍 — run `.play <title>` anytime to search again',
     outOfRange: 'numbers are only 1–5 😉',
-    pickFormat: 'pick a format for *{title}*',
+    pickFormat: '@{who}, pick a format for *{title}*',
     footer3min: '3 minutes only 😉',
     playFailed: '❌ play failed: {msg}',
+    playGatewayFailed:
+      '❌ the download server timed out/is having trouble. The result list is still active — reply with number + format to try again, e.g. *1 mp3*.',
     playUnavailable:
       '😖 the source can\'t serve that file right now. The result list is still active — reply with another number, e.g. *2 mp3*.',
     stickerUsage: 'reply to a photo/video/gif, or send one directly with .sticker 🛸 — optional pack name: .sticker <pack>|<author> (e.g. .sticker rawr|made by me)',
