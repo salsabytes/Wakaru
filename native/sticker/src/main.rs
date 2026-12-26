@@ -487,11 +487,36 @@ fn brat_to_sticker(text: &str, output: &str, emoji_paths: &[String]) -> Result<(
   Ok(())
 }
 
+// The image crate is built without its webp feature, so decode WebP stickers
+// (first frame for animations) with the webp crate already used here.
+fn load_fit_image(data: &[u8]) -> Result<DynamicImage, Box<dyn std::error::Error>> {
+  if let Ok(img) = image::load_from_memory(data) {
+    return Ok(img);
+  }
+  let anim = webp::AnimDecoder::new(data).decode().ok();
+  if let Some(frame) = anim.as_ref().and_then(|a| a.get_frame(0)) {
+    return Ok(DynamicImage::from(&frame));
+  }
+  Ok(webp::Decoder::new(data).decode().ok_or("not an image")?.to_image())
+}
+
+// JPEG has no alpha; flatten stickers/photos onto white instead of black.
+fn flatten_white(img: &DynamicImage) -> image::RgbImage {
+  let rgba = img.to_rgba8();
+  let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+  for (x, y, p) in rgba.enumerate_pixels() {
+    let a = p[3] as u16;
+    let blend = |c: u8| ((c as u16 * a + 255 * (255 - a) + 127) / 255) as u8;
+    rgb.put_pixel(x, y, image::Rgb([blend(p[0]), blend(p[1]), blend(p[2])]));
+  }
+  rgb
+}
+
 // Re-encode until the JPEG fits max_bytes: step the quality down first, then
 // the longest edge. Stops at the first size that fits so quality stays high.
 fn fit_jpeg(input: &str, output: &str, max_bytes: usize) -> Result<(), Box<dyn std::error::Error>> {
   let data = fs::read(input)?;
-  let img = image::load_from_memory(&data)?.to_rgb8();
+  let img = flatten_white(&load_fit_image(&data)?);
   if max_bytes == 0 {
     img.save(output)?;
     return Ok(());

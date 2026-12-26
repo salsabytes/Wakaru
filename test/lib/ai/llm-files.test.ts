@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fitFiles, type AiFileInput } from '../../../src/lib/ai/llm.ts'
 
@@ -64,4 +66,40 @@ test('an oversized image is shrunk to fit instead of being dropped', async (t) =
   assert.equal(out.files.length, 1)
   assert.equal(out.files[0].mime, 'image/jpeg')
   assert.ok(Buffer.byteLength(out.files[0].data) <= 150_000, 'shrunk image must fit the budget')
+})
+
+test('three oversized WebP stickers are shrunk and all kept', async (t) => {
+  if (!existsSync(SIDECAR)) {
+    t.skip('sticker sidecar not built')
+    return
+  }
+  if (!supportsFit(SIDECAR)) {
+    t.skip('sticker sidecar predates the `fit` subcommand (rebuild: npm run build:sticker)')
+    return
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'wakaru-fit-webp-'))
+  try {
+    const jpg = join(dir, 'tiny.jpg')
+    const webp = join(dir, 'tiny.webp')
+    await writeFile(jpg, TINY_JPEG)
+    const conv = spawnSync(SIDECAR, [jpg, webp], { encoding: 'utf8' })
+    assert.equal(conv.status, 0, conv.stderr || conv.stdout)
+    const raw = await readFile(webp)
+    // Trailing padding pushes each sticker over the body budget but leaves a
+    // valid decodable WebP header (the old `fit` failed to decode WebP at all).
+    const files: AiFileInput[] = ['a', 'b', 'c'].map((n, i) => ({
+      name: `${n}.webp`,
+      mime: 'image/webp',
+      data: Buffer.concat([raw, Buffer.alloc(600_000, 0), Buffer.from([i])]).toString('base64'),
+    }))
+    const out = await fitFiles(files, 180_000)
+    assert.equal(out.dropped, 0)
+    assert.equal(out.files.length, 3)
+    for (const f of out.files) {
+      assert.equal(f.mime, 'image/jpeg')
+      assert.ok(Buffer.byteLength(f.data) <= 60_000, `shrunk sticker too large: ${Buffer.byteLength(f.data)}`)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

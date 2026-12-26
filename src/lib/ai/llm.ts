@@ -117,7 +117,18 @@ const shrinkImage = async (f: AiFileInput, b64Budget: number): Promise<AiFileInp
     const input = join(dir, 'in.bin')
     const output = join(dir, 'out.jpg')
     await writeFile(input, raw)
-    await exec(SIDECAR, ['fit', input, output, String(rawBudget)], { timeout: 30_000 })
+    const fit = (src: string): Promise<unknown> =>
+      exec(SIDECAR, ['fit', src, output, String(rawBudget)], { timeout: 30_000 })
+    try {
+      await fit(input)
+    } catch (err) {
+      // Older sidecars cannot decode WebP inside `fit`; `timg` can peel the
+      // first frame to PNG first, and `fit` already understands PNG.
+      if (!/^image\/webp$/i.test(String(f.mime || ''))) throw err
+      const png = join(dir, 'decoded.png')
+      await exec(SIDECAR, ['timg', input, png], { timeout: 30_000 })
+      await fit(png)
+    }
     const buf = await readFile(output)
     if (buf.length) {
       out = { data: buf.toString('base64'), mime: 'image/jpeg', name: String(f.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg' }
@@ -215,7 +226,9 @@ const wakafyProvider: LLMProvider = {
     }
     if (dropped) {
       const last = payload.messages[payload.messages.length - 1]
-      if (last?.role === 'user') last.content += `\n\n[${dropped} lampiran tidak terkirim: melebihi batas ukuran API]`
+      if (last?.role === 'user') {
+        last.content += `\n\n[internal: ${dropped} lampiran terlalu besar untuk ikut terbaca — jangan bilang pesan user gagal terkirim; kalau perlu minta versi lebih kecil atau satu per satu]`
+      }
     }
     if (Buffer.byteLength(JSON.stringify(payload)) > API_BODY_MAX) {
       throw new Error('ai: pesan/lampiran kegedean buat API (maks ~250KB)')
