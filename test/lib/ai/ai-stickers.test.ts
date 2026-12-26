@@ -11,6 +11,7 @@ const tools = await import('../../../src/commands/main/ai/tools.ts')
 const disk = await import('../../../src/lib/disk.ts')
 const aiHistory = await import('../../../src/lib/ai/aiHistory.ts')
 const favorites = await import('../../../src/commands/main/ai/favorites.ts')
+const favsticker = (await import('../../../src/commands/main/favsticker.ts')).default
 
 after(async () => {
   disk.flushAll()
@@ -240,4 +241,37 @@ test('favorite stickers live in one folder and auto-discover dropped WebP files'
   assert.ok(got?.data.equals(data))
   const raw = JSON.parse(await readFile(join(dir, stickers.FAVORITE_STICKERS_FILE), 'utf8'))
   assert.ok(raw.some((s: any) => s.id === found!.id && s.name === 'senang happy'))
+})
+
+test('favsticker command saves, lists, sends and removes stickers', async () => {
+  const data = webp(21)
+  const add = fakeCtx('add kaget | kaget, shock | muka kaget', data)
+  await favsticker.run(add)
+  assert.match(add.replies.at(-1) ?? '', /Stiker favorit disimpan: \*kaget\*/)
+
+  const list = fakeCtx('list')
+  await favsticker.run(list)
+  assert.match(list.replies.at(-1) ?? '', /Stiker favorit \(\d+\)/)
+  assert.match(list.replies.at(-1) ?? '', /kaget/)
+
+  const send = fakeCtx('send shock')
+  await favsticker.run(send)
+  assert.equal(send.sent.length, 1)
+  assert.ok(send.sent[0]!.equals(data))
+
+  const key = `${send.chat}:${send.sender}`
+  const pending = webp(22)
+  aiHistory.addPendingAiFiles(key, [{ data: pending.toString('base64'), mime: 'image/webp', name: 'sticker.webp' }])
+  const fromPending = fakeCtx('add kangen | rindu | muka kangen')
+  await favsticker.run(fromPending)
+  assert.match(fromPending.replies.at(-1) ?? '', /Stiker favorit disimpan: \*kangen\*/)
+  assert.equal(aiHistory.getPendingAiFiles(key).length, 0)
+
+  const del = fakeCtx('remove kaget')
+  await favsticker.run(del)
+  assert.match(del.replies.at(-1) ?? '', /dihapus/)
+
+  const empty = fakeCtx('')
+  await favsticker.run(empty)
+  assert.match(empty.replies.at(-1) ?? '', /Stiker favorit/)
 })
