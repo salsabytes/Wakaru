@@ -290,8 +290,15 @@ const openaiCompatProvider: LLMProvider = {
   },
 }
 
+let providerOverride: LLMProvider | undefined
+
+// Optional runtime provider override (used by integration tests and embedders).
+export const setLLMProvider = (provider?: LLMProvider): void => {
+  providerOverride = provider
+}
+
 export const getProvider = (): LLMProvider =>
-  botAiProvider() === 'openai-compatible' ? openaiCompatProvider : wakafyProvider
+  providerOverride ?? (botAiProvider() === 'openai-compatible' ? openaiCompatProvider : wakafyProvider)
 
 const transient = (msg: string): boolean =>
   /HTTP 5\d\d|http 5\d\d|429|502|503|504|gateway|timeout|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|Unusual activity|sentinel|conversation|empty response|plugin error/i.test(msg) &&

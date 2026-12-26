@@ -25,6 +25,9 @@ const ACTIONS: Record<string, FavoriteActionName> = {
   list: 'list', ls: 'list', daftar: 'list', lihat: 'list',
 }
 
+const SEND_ALL = /^(?:all|semua|semuanya|\*|all\s+(?:stickers?|favorites?)|semua\s+(?:stiker|sticker)(?:\s+favorit)?)(?:\s+favorit)?$/i
+const MAX_SEND_ALL = 10
+
 const FAV_MARKER = /@fav[ \t]+([a-z]+)(?:[ \t]+([^\n]*))?/gi
 
 // Hidden AI markers, e.g. `@fav save sedih | sedih, sad | muka nangis` or `@fav send sad`.
@@ -102,6 +105,20 @@ export async function runFavoriteAction(
       const query = action.args.trim()
       const all = listFavoriteStickers()
       if (!all.length) return { text: '[favorite] belum ada stiker favorit yang disimpan', sent: false, failed: false }
+      if (SEND_ALL.test(query)) {
+        const targets = all.slice(-MAX_SEND_ALL)
+        let count = 0
+        for (const item of targets) {
+          const got = await readFavoriteSticker(item.id)
+          if (!got) continue
+          await ctx.sendSticker(got.data)
+          count++
+        }
+        if (!count) return { text: '[favorite] gagal mengirim stiker favorit', sent: false, failed: true }
+        const skipped = all.length - count
+        const note = skipped > 0 ? ` (${skipped} lainnya tidak dikirim karena batas ${MAX_SEND_ALL} sekali kirim)` : ''
+        return { text: `[favorite] terkirim: ${count} stiker${note}`, sent: true, failed: false, keepReply: true }
+      }
       const got = await readFavoriteSticker(query)
       if (!got) {
         return {
@@ -144,4 +161,23 @@ export async function runFavoriteAction(
   } catch (err) {
     return { text: `[favorite] errored: ${(err as Error).message}`, sent: false, failed: true }
   }
+}
+
+export async function runFavoriteActions(
+  actions: FavoriteAction[],
+  ctx: CommandContext,
+  stickerMedia?: ToolMedia,
+): Promise<{ results: string[]; sent: boolean; failed: boolean; keepReply: boolean }> {
+  const results: string[] = []
+  let sent = false
+  let failed = false
+  let keepReply = false
+  for (const action of actions) {
+    const out = await runFavoriteAction(action, ctx, stickerMedia)
+    results.push(out.text)
+    sent ||= out.sent
+    failed ||= out.failed
+    keepReply ||= !!out.keepReply
+  }
+  return { results, sent, failed, keepReply }
 }

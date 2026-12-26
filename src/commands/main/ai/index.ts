@@ -19,7 +19,7 @@ import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, get
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
 import { parseRuns, runTool, stripRunMarkers } from './tools.ts'
-import { parseFavoriteActions, runFavoriteAction, type ToolMedia } from './favorites.ts'
+import { parseFavoriteActions, runFavoriteActions, type ToolMedia } from './favorites.ts'
 import { autoChecks, checkLabel, extractChecks, runChecks } from './checks.ts'
 
 const MAX_ROUNDS = AI_FREE ? 6 : 4
@@ -471,6 +471,35 @@ const runExchange = async (
     }
 
     if (repo || opts?.intent?.intent === 'research' || opts?.intent?.needs?.web) {
+      // Favorite-sticker markers are independent of repo/research mode. Handle a
+      // marker-only reply here instead of nudging the model to emit repo tools
+      // and losing the sticker action.
+      const routeFavs = parseFavoriteActions(reply)
+      if (routeFavs.length) {
+        const agentCheck = parseAgentActions(reply)
+        if (!agentCheck.actions.length) {
+          const favOut = await runFavoriteActions(routeFavs, ctx, opts?.stickerMedia)
+          if (favOut.sent && favOut.keepReply && !favOut.failed) {
+            const visible = stripRunMarkers(reply)
+            await done()
+            return { text: visible || null, toolsRun, images, stickerSent: true }
+          }
+          if (favOut.sent && !favOut.failed) {
+            await done()
+            return { text: null, toolsRun, images, stickerSent: true }
+          }
+          msgs.push({ role: 'assistant', content: reply })
+          const resultPrompt = AI_FREE
+            ? `tool results:\n${favOut.results.join('\n')}\nReply to the user naturally.`
+            : `tool results:\n${favOut.results.join('\n')}\nReply to the user in ONE short message.`
+          msgs.push({ role: 'user', content: resultPrompt })
+          if (round === lastRound) {
+            await done()
+            return { text: favOut.results.join('\n'), toolsRun, images }
+          }
+          continue
+        }
+      }
       const agent = parseAgentActions(reply)
       const unfinished = changePending()
       // Accept codegen-style fenced blocks (path=...) even without a @write marker.
@@ -749,12 +778,12 @@ const runExchange = async (
       failed ||= out.failed
       keepReply ||= !!out.keepReply
     }
-    for (const f of favs) {
-      const out = await runFavoriteAction(f, ctx, opts?.stickerMedia)
-      results.push(out.text)
-      sent ||= out.sent
-      failed ||= out.failed
-      keepReply ||= !!out.keepReply
+    if (favs.length) {
+      const favOut = await runFavoriteActions(favs, ctx, opts?.stickerMedia)
+      results.push(...favOut.results)
+      sent ||= favOut.sent
+      failed ||= favOut.failed
+      keepReply ||= favOut.keepReply
     }
     if (sent && keepReply && !failed) {
       const visible = stripRunMarkers(clean)
