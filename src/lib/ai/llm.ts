@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { wakafy, type WakafyStreamEvent, type WakafyImage } from '../api/wakafy.ts'
 import { botAiApiKey, botAiBaseUrl, botAiModel, botAiPath, botAiProvider } from './aiConfig.ts'
+import { stripMoodPreview } from './aiMood.ts'
 
 const exec = promisify(execFile)
 
@@ -184,6 +185,7 @@ const cleanPreview = (s: string): string => {
       return t !== ':::' && !t.startsWith(':::writing')
     })
     .join('\n')
+  out = stripMoodPreview(out)
   return [...out].filter((ch) => {
     const c = ch.codePointAt(0) ?? 0
     return c < 0xe000 || c > 0xf8ff

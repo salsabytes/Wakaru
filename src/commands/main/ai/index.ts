@@ -9,7 +9,8 @@ import { tx } from '../../../lib/lang.ts'
 import { logger } from '../../../lib/logger.ts'
 import { fetchBuffer, UA } from '../../../lib/api/http.ts'
 import { sendRichParts } from '../../../lib/wa/richmsg.ts'
-import { clearAiHistory, clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
+import { clearAiHistory, clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, setAiMood, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
+import { extractMoodReply } from '../../../lib/ai/aiMood.ts'
 import { clearHandoff, handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { clearPendingAiAsk, setPendingAiAsk } from '../../../lib/ai/aiAsk.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
@@ -1067,8 +1068,12 @@ export default {
 
     if (finalText === null) return
 
+    const parsedMood = extractMoodReply(finalText)
+    finalText = parsedMood.text
+
     if (finalText.trim()) {
       const dropped = saveAiHistory(histKey, userText, finalText, files)
+      if (parsedMood.mood) setAiMood(histKey, parsedMood.mood)
       if (pendingFiles.length) clearPendingAiFiles(histKey)
       if (dropped.length) scheduleDropSummary(histKey, dropped, (m) => askLLM(m))
       scheduleMemoryRefresh(histKey, getAiHistory(histKey), (m) => askLLM(m))

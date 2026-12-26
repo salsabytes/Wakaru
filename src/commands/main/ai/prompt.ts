@@ -6,6 +6,8 @@ import { messageStore, recentByChat } from '../../../lib/wa/store.ts'
 import { resolveJid } from '../../../lib/wa/lid.ts'
 import { fetchContributors } from '../../../lib/contributors.ts'
 import { describeMessage, formatMemory } from '../../../lib/ai/aiMemory.ts'
+import { getAiMood } from '../../../lib/ai/aiHistory.ts'
+import { formatMood } from '../../../lib/ai/aiMood.ts'
 import { getGrounding } from '../../../lib/ai/aiKnowledge.ts'
 import { AGENT_RULES } from '../../../lib/ai/agentFiles.ts'
 import { formatTaskScratchpad } from '../../../lib/ai/aiTask.ts'
@@ -181,6 +183,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
   ])
   const grounding = getGrounding(ctx.chat)
   const memory = formatMemory(histKey)
+  const mood = formatMood(getAiMood(histKey))
   const task = opts.activeTask || formatTaskScratchpad(histKey)
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   const lang = language()
@@ -235,6 +238,8 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     `Today is ${today}. Use current context/history over old assumptions.`,
     'You are Wakaru (Wakaru/わかる), WhatsApp bot by Salsabila R. (github.com/salsabytes, 088218292156), repo github.com/salsabytes/Wakaru, MIT.',
     `Contributors: ${contributors}.`,
+    '',
+    mood,
     '',
     // Keep fresh dynamic context near the top: the AI endpoint truncates very long system prompts (~8k chars).
     'CONTEXT:',

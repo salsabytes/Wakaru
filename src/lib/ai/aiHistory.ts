@@ -1,6 +1,7 @@
 import NodeCache from '@cacheable/node-cache'
 import type { AiFileInput, ChatMsg } from './llm.ts'
 import { readJson, register, saveJson } from '../disk.ts'
+import { mergeMood, normalizeMoodState, type AiMoodInput, type AiMoodState } from './aiMood.ts'
 
 const HISTORY_MAX = 40 // keep last N messages (20 user+assistant pairs)
 const HISTORY_TEXT_MAX = 24000 // rough text budget to avoid huge prompts
@@ -13,9 +14,11 @@ const PENDING_TTL = 30 * 60 * 1000 // media kept for a later .ai question
 const PENDING_MAX_KEYS = 500
 export const FILE_MEMORY_MAX_BYTES = 24 * 1024 * 1024 // in-memory media budget per session
 
+type HistorySession = { msgs: ChatMsg[]; mood?: AiMoodState }
+
 const history = new NodeCache({ stdTTL: 6 * 60 * 60, checkperiod: 600, maxKeys: 2000 }) as {
-  get(k: string): ChatMsg[] | undefined
-  set(k: string, v: ChatMsg[]): boolean
+  get(k: string): HistorySession | undefined
+  set(k: string, v: HistorySession): boolean
   has(k: string): boolean
   keys(): string[]
 }
@@ -64,16 +67,29 @@ const limitFiles = (msgs: ChatMsg[], max = FILE_MEMORY_MAX, maxBytes = FILE_MEMO
 
 // Older versions persisted media; drop it and rewrite the file once.
 let legacyMedia = false
-for (const [key, [msgs, at]] of Object.entries(readJson<Record<string, [ChatMsg[], number]>>('ai-history.json', {}))) {
+const saved = readJson<Record<string, [ChatMsg[], number, AiMoodState?]>>('ai-history.json', {})
+for (const [key, entry] of Object.entries(saved)) {
+  if (!Array.isArray(entry)) continue
+  const [msgs, at, rawMood] = entry
+  if (!Array.isArray(msgs)) continue
   if (Date.now() - at > SESSION_TTL) continue
   if (msgs.some((m) => m.files?.length)) legacyMedia = true
-  history.set(key, msgs.map(stripFiles))
+  const mood = normalizeMoodState(rawMood)
+  history.set(key, { msgs: msgs.map(stripFiles), ...(mood ? { mood } : {}) })
   touched.set(key, Date.now())
 }
 register('ai-history.json', () => {
   pruneTouched()
   return Object.fromEntries(
-    history.keys().map((k) => [k, [(history.get(k) ?? []).map(stripFiles), touched.get(k) ?? Date.now()]]),
+    history.keys().map((k) => {
+      const session = history.get(k)
+      const entry: [ChatMsg[], number, AiMoodState?] = [
+        (session?.msgs ?? []).map(stripFiles),
+        touched.get(k) ?? Date.now(),
+      ]
+      if (session?.mood) entry.push(session.mood)
+      return [k, entry]
+    }),
   )
 })
 if (legacyMedia) saveJson('ai-history.json')
@@ -88,7 +104,20 @@ export function clearAiHistory(key: string): void {
   saveJson('ai-history.json')
 }
 
-export const getAiHistory = (key: string): ChatMsg[] => history.get(key) ?? []
+export const getAiHistory = (key: string): ChatMsg[] => history.get(key)?.msgs ?? []
+
+export const getAiMood = (key: string): AiMoodState | undefined => history.get(key)?.mood
+
+export function setAiMood(key: string, input: AiMoodInput): AiMoodState | undefined {
+  const cur = history.get(key)
+  const mood = mergeMood(cur?.mood, input)
+  if (!mood) return undefined
+  history.set(key, { msgs: cur?.msgs ?? [], mood })
+  touched.set(key, Date.now())
+  pruneTouched()
+  saveJson('ai-history.json')
+  return mood
+}
 
 // Copy the messages, keep at most `budget` files newest-first within the byte cap.
 export const trimFilesToBudget = (msgs: ChatMsg[], budget: number): ChatMsg[] => {
@@ -218,7 +247,8 @@ export function saveAiHistory(key: string, query: string, finalText: string, fil
   }
 
   limitFiles(next)
-  history.set(key, next)
+  const mood = history.get(key)?.mood
+  history.set(key, { msgs: next, ...(mood ? { mood } : {}) })
   touched.set(key, Date.now())
   pruneTouched()
   saveJson('ai-history.json')
