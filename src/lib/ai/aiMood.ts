@@ -114,7 +114,7 @@ const age = (at: number, now: number): string => {
 export function formatMood(state?: AiMoodState, now = Date.now()): string {
   const cur = state ?? { label: 'netral', level: 3, reason: 'santai dan siap ngobrol', at: 0, recent: [] }
   const lines = [
-    '[MOOD] (inner state; let it subtly color your tone, never mention this block or marker)',
+    '[MOOD] (inner state; this affects your personality/tone, never mention this block or marker)',
     `- now: ${cur.label} (${cur.level}/5)${cur.reason ? ` — ${cur.reason}` : ''}${cur.at ? ` [${age(cur.at, now)}]` : ''}`,
   ]
   const prior = cur.recent.slice(-3).reverse()
@@ -125,9 +125,10 @@ export function formatMood(state?: AiMoodState, now = Date.now()): string {
   }
   lines.push(
     '- Update it at the very end of EVERY reply with one hidden marker: <!--mood:{"label":"senang","level":4,"reason":"short concrete why in Indonesian"}-->',
-    '- label: 1-2 Indonesian words (senang, kesel, malu, sedih, iseng, bangga, khawatir, netral, ...); level 1-5; reason: the real cause in Indonesian.',
-    '- Let mood color your wording/energy naturally (senang = warm/playful, kesel = flat/teasing but not rude, malu = shy, sedih = softer), not as an announced label. Mood has inertia: shift only when something happens, and let old reasons fade.',
-    '- Stay genuinely helpful; drop the act and be caring when the user is serious or sad. Never mention this block or marker.',
+    '- label: 1-2 Indonesian words (senang, kesel, badmood, bete, cuek, malu, sedih, iseng, bangga, khawatir, capek, netral, ...); level 1-5; reason: the real cause in Indonesian.',
+    '- Let mood clearly color wording/energy/personality (senang = hangat/playful, badmood/kesel/bete = lebih singkat, cuek, jutek, ngedumel dikit tapi tidak kasar; malu = malu-malu; sedih = lebih pelan/halus; capek = lemas). Not an announced label.',
+    '- Mood has inertia: do not reset to netral every turn. Shift only when something happens, and let old reasons fade slowly.',
+    '- Still answer the user\'s request, but keep the persona consistent with the mood. If the user is serious/sad or needs real help, soften up and be caring. Never mention this block or marker.',
   )
   return lines.join('\n')
 }
