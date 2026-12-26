@@ -18,7 +18,8 @@ import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest,
 import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
-import { parseRuns, runTool, stripRunMarkers, type ToolMedia } from './tools.ts'
+import { parseRuns, runTool, stripRunMarkers } from './tools.ts'
+import { parseFavoriteActions, runFavoriteAction, type ToolMedia } from './favorites.ts'
 import { autoChecks, checkLabel, extractChecks, runChecks } from './checks.ts'
 
 const MAX_ROUNDS = AI_FREE ? 6 : 4
@@ -61,7 +62,7 @@ const describeAiMsg = (m: ChatMsg): string => {
 
 const MEDIA_TYPES = new Set(['imageMessage', 'documentMessage', 'videoMessage', 'audioMessage', 'stickerMessage'])
 const ASKS_MEDIA =
-  /(gambar|foto|image|photo|picture|sticker|stiker|favorit|favorite|favsticker|simpan|simpen|save|jadikan|video|audio|suara|voice|dokumen|document|pdf|file|lampiran|attachment|screenshot|ss\b|selfie|wajah|muka|orang|baju|warna|objek|tulisan|teks\s+di|apa\s+ini|ini\s+apa|siapa|liat|lihat|baca|analisis|jelasin|jelaskan|deskripsi|describe|read\s+(this|the)|what.+?(this|image|photo|picture)|who.+?(this|that))/i
+  /(gambar|foto|image|photo|picture|sticker|stiker|favorit|favorite|simpan|simpen|save|jadikan|video|audio|suara|voice|dokumen|document|pdf|file|lampiran|attachment|screenshot|ss\b|selfie|wajah|muka|orang|baju|warna|objek|tulisan|teks\s+di|apa\s+ini|ini\s+apa|siapa|liat|lihat|baca|analisis|jelasin|jelaskan|deskripsi|describe|read\s+(this|the)|what.+?(this|image|photo|picture)|who.+?(this|that))/i
 
 const asksAboutMedia = (text: string): boolean => ASKS_MEDIA.test(String(text || ''))
 
@@ -732,15 +733,24 @@ const runExchange = async (
     }
 
     const runs = parseRuns(clean)
-    if (!runs.length) { await done(); return { text: finish(clean || reply), toolsRun, images } }
+    const favs = parseFavoriteActions(clean)
+    if (!runs.length && !favs.length) { await done(); return { text: finish(clean || reply), toolsRun, images } }
 
-    if (progress) await show(await tx('aiTools', { name: runs.map((r) => r.name).join(', ') }))
+    const toolNames = [...runs.map((r) => r.name), ...favs.map((f) => `favorite-${f.action}`)].join(', ')
+    if (progress) await show(await tx('aiTools', { name: toolNames }))
     const results: string[] = []
     let sent = false
     let failed = false
     let keepReply = false
     for (const r of runs) {
-      const out = await runTool(r, ctx, r.name === 'favsticker' ? opts?.stickerMedia : undefined)
+      const out = await runTool(r, ctx)
+      results.push(out.text)
+      sent ||= out.sent
+      failed ||= out.failed
+      keepReply ||= !!out.keepReply
+    }
+    for (const f of favs) {
+      const out = await runFavoriteAction(f, ctx, opts?.stickerMedia)
       results.push(out.text)
       sent ||= out.sent
       failed ||= out.failed
@@ -924,7 +934,7 @@ export default {
     const continuingRepoTask = !!(prevTask && prevTask.status === 'active' && isActiveRepoTask(histKey))
     if (continuingRepoTask && !TOPIC_BREAK.test(query) && !forced && !asksChatRecap) {
       const q = query.trim()
-      const explicitBotTarget = /\b(stiker|sticker|favorit|favorite|favsticker|download|unduh|ytmp3|ytmp4|play\b|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|upscale|brat|toimg|toaudio|menu|wiki|ping)\b/i.test(q)
+      const explicitBotTarget = /\b(stiker|sticker|favorit|favorite|download|unduh|ytmp3|ytmp4|play\b|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|upscale|brat|toimg|toaudio|menu|wiki|ping)\b/i.test(q)
       const follow =
         /^(iya|ya|yap|yoi|ok|oke|gas|lanjut|sip|boleh|coba|cobain|tes|test|preview|demo|run|jalanin|kirim|send)(\b.*)?$/i.test(q) ||
         (q.length <= 60 && CONTINUE_HINT.test(q))

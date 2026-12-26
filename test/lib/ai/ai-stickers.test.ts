@@ -10,7 +10,7 @@ const stickers = await import('../../../src/lib/ai/aiStickers.ts')
 const tools = await import('../../../src/commands/main/ai/tools.ts')
 const disk = await import('../../../src/lib/disk.ts')
 const aiHistory = await import('../../../src/lib/ai/aiHistory.ts')
-const favsticker = (await import('../../../src/commands/main/favsticker.ts')).default
+const favorites = await import('../../../src/commands/main/ai/favorites.ts')
 
 after(async () => {
   disk.flushAll()
@@ -111,8 +111,9 @@ test('favorite stickers match Indonesian/English mood tags and persist metadata'
 
   const prompt = stickers.formatFavoriteStickersPrompt()
   assert.match(prompt, /\[FAVORITE STICKERS\]/)
-  assert.match(prompt, /@run:favsticker add/)
-  assert.match(prompt, /@run:favsticker send/)
+  assert.match(prompt, /@fav save/)
+  assert.match(prompt, /@fav send/)
+  assert.doesNotMatch(prompt, /@run:/)
   assert.match(prompt, /• sad \[/)
   assert.match(prompt, /\] - nangis/)
 
@@ -143,41 +144,64 @@ test('favorite stickers match Indonesian/English mood tags and persist metadata'
   await assert.rejects(() => readFile(join(dir, stickers.FAVORITE_STICKERS_DIR, `${removed!.id}.webp`)))
 })
 
-test('favsticker command adds, lists, sends by mood tag, and removes', async () => {
-  const add = fakeCtx('add malu | sedih, malu | muka malu', webp(3))
-  await favsticker.run(add)
-  assert.match(add.replies.at(-1) ?? '', /Stiker favorit disimpan: \*malu\*/)
+test('AI favorite actions execute hidden markers for save, list, send and remove', async () => {
+  const parsed = favorites.parseFavoriteActions(
+    'sedih banget 😭\n@fav send sedih\n@fav save malu | sedih, malu | muka malu',
+  )
+  assert.deepEqual(parsed.map((a) => [a.action, a.args]), [
+    ['send', 'sedih'],
+    ['save', 'malu | sedih, malu | muka malu'],
+  ])
+  assert.deepEqual(favorites.parseFavoriteActions('@fav add malu | sedih'), [{ action: 'save', args: 'malu | sedih' }])
 
-  const list = fakeCtx('list')
-  await favsticker.run(list)
-  assert.match(list.replies.at(-1) ?? '', /malu/)
-  assert.match(list.replies.at(-1) ?? '', /muka malu/)
+  const add = await favorites.runFavoriteAction(
+    { action: 'save', args: 'malu | sedih, malu | muka malu' },
+    fakeCtx(''),
+    { mtype: 'stickerMessage', mimetype: 'image/webp', download: async () => webp(3) },
+  )
+  assert.equal(add.sent, false)
+  assert.match(add.text, /disimpan: "malu"/)
 
-  const send = fakeCtx('send sedih')
-  await favsticker.run(send)
-  assert.equal(send.sent.length, 1)
-  assert.ok(send.sent[0]!.equals(webp(3)))
+  const list = await favorites.runFavoriteAction({ action: 'list', args: '' }, fakeCtx(''))
+  assert.match(list.text, /malu/)
+  assert.match(list.text, /muka malu/)
 
-  const del = fakeCtx('remove malu')
-  await favsticker.run(del)
-  assert.match(del.replies.at(-1) ?? '', /dihapus/)
+  const sendCtx = fakeCtx('')
+  const send = await favorites.runFavoriteAction({ action: 'send', args: 'sedih' }, sendCtx)
+  assert.equal(send.sent, true)
+  assert.equal(send.keepReply, true)
+  assert.match(send.text, /terkirim: "malu"/)
+  assert.equal(sendCtx.sent.length, 1)
+  assert.ok(sendCtx.sent[0]!.equals(webp(3)))
+
+  const del = await favorites.runFavoriteAction({ action: 'remove', args: 'malu' }, fakeCtx(''))
+  assert.match(del.text, /dihapus: "malu"/)
   assert.equal(stickers.findFavoriteSticker('malu'), undefined)
+
+  const bad = await favorites.runFavoriteAction(
+    { action: 'save', args: 'rusak | sedih | bukan webp' },
+    fakeCtx(''),
+    { mtype: 'stickerMessage', mimetype: 'image/webp', download: async () => Buffer.from('not a webp') },
+  )
+  assert.match(bad.text, /bukan stiker WebP/)
+
+  const none = await favorites.runFavoriteAction({ action: 'save', args: 'tanpa | sedih' }, fakeCtx(''))
+  assert.match(none.text, /nggak ada stiker/)
 })
 
-test('AI tool can save from pending media and send a reaction sticker while keeping reply text', async () => {
+test('AI can save from pending media and send a reaction sticker while keeping reply text', async () => {
   const pending = webp(4)
-  const addCtx = fakeCtx('')
-  const add = await tools.runTool(
-    { name: 'favsticker', args: 'add takut | takut, takut | muka takut' },
-    addCtx,
+  const add = await favorites.runFavoriteAction(
+    { action: 'save', args: 'takut | takut, takut | muka takut' },
+    fakeCtx(''),
     { mtype: 'stickerMessage', mimetype: 'image/webp', download: async () => pending },
   )
   assert.equal(add.failed, false)
   assert.equal(add.sent, false)
-  assert.match(add.text, /Stiker favorit disimpan: \*takut\*/)
+  assert.match(add.text, /disimpan: "takut"/)
 
   const sendCtx = fakeCtx('')
-  const send = await tools.runTool({ name: 'favsticker', args: 'send takut' }, sendCtx)
+  const send = await favorites.runFavoriteAction({ action: 'send', args: 'takut' }, sendCtx)
   assert.equal(send.failed, false)
   assert.equal(send.sent, true)
   assert.equal(send.keepReply, true)
@@ -185,44 +209,14 @@ test('AI tool can save from pending media and send a reaction sticker while keep
   assert.ok(sendCtx.sent[0]!.equals(pending))
 
   assert.equal(
-    tools.stripRunMarkers('ih takut banget 😭\n@run:favsticker send takut\n<!--mood:{"label":"takut","level":3,"reason":"dia cerita horor"}-->'),
+    tools.stripRunMarkers('ih takut banget 😭\n@fav send takut\n<!--mood:{"label":"takut","level":3,"reason":"dia cerita horor"}-->'),
     'ih takut banget 😭\n<!--mood:{"label":"takut","level":3,"reason":"dia cerita horor"}-->',
   )
-  assert.equal(
-    tools.stripRunMarkers('sedih banget @run:favsticker send sedih\nlanjut'),
-    'sedih banget\nlanjut',
-  )
+  assert.equal(tools.stripRunMarkers('sedih banget @fav send sedih\nlanjut'), 'sedih banget\nlanjut')
+  assert.equal(tools.stripRunMarkers('@run:sticker\nhalo'), 'halo')
 
-  const miss = await tools.runTool({ name: 'favsticker', args: 'send sedih' }, fakeCtx(''))
+  const miss = await favorites.runFavoriteAction({ action: 'send', args: 'sedih' }, fakeCtx(''))
   assert.equal(miss.failed, false)
   assert.equal(miss.sent, false)
-  assert.match(miss.text, /Nggak nemu stiker favorit/)
-})
-
-test('favsticker command can save the stashed media-only sticker without a quote', async () => {
-  const key = 'chat@g.us:user@s.whatsapp.net'
-  const data = webp(5)
-  aiHistory.addPendingAiFiles(key, [{ data: data.toString('base64'), mime: 'image/webp', name: 'sticker.webp' }])
-
-  const add = fakeCtx('add senang | happy | muka senang')
-  await favsticker.run(add)
-  assert.match(add.replies.at(-1) ?? '', /Stiker favorit disimpan: \*senang\*/)
-  assert.equal(aiHistory.getPendingAiFiles(key).length, 0)
-
-  const send = fakeCtx('send happy')
-  await favsticker.run(send)
-  assert.equal(send.sent.length, 1)
-  assert.ok(send.sent[0]!.equals(data))
-
-  const bad = fakeCtx('add rusak | sedih | bukan webp', Buffer.from('not a webp'))
-  await favsticker.run(bad)
-  assert.match(bad.replies.at(-1) ?? '', /bukan stiker WebP/)
-
-  const empty = fakeCtx('')
-  await favsticker.run(empty)
-  assert.match(empty.replies.at(-1) ?? '', /Stiker favorit/)
-
-  const del = fakeCtx('remove senang')
-  await favsticker.run(del)
-  assert.match(del.replies.at(-1) ?? '', /dihapus/)
+  assert.match(miss.text, /nggak nemu stiker favorit/)
 })

@@ -16,11 +16,11 @@ export const parseRuns = (text: string) =>
     args: (m[2] ?? '').trim(),
   }))
 
-const RUN_MARKER = '@run:[a-z][a-z0-9_-]*(?:[ \\t]+[^\\n]*)?'
+const RUN_MARKER = '(?:@run:[a-z][a-z0-9_-]*|@fav[ \\t]+[a-z]+)(?:[ \\t]+[^\\n]*)?'
 const RUN_LINE = new RegExp(`^\\s*${RUN_MARKER}\\s*$`, 'i')
 const RUN_INLINE = new RegExp(RUN_MARKER, 'gi')
 
-// Hide @run markers from text that is kept alongside a tool action (e.g. a reaction sticker).
+// Hide @run/@fav markers from text that is kept alongside a tool action (e.g. a reaction sticker).
 export const stripRunMarkers = (text: string): string =>
   String(text ?? '')
     .split(/\r?\n/)
@@ -32,8 +32,6 @@ export const stripRunMarkers = (text: string): string =>
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 
-export type ToolMedia = { mtype: string; mimetype?: string; download: () => Promise<Buffer> }
-
 // `sent` = the command already posted something visible in the chat, so an extra AI
 // summary would duplicate it; `failed` = nothing was shown, so the AI should explain.
 // `keepReply` = still send the AI's short text alongside the action (reaction sticker).
@@ -41,11 +39,7 @@ export type ToolResult = { text: string; sent: boolean; failed: boolean; keepRep
 
 const failed = (text: string): ToolResult => ({ text, sent: false, failed: true })
 
-export const runTool = async (
-  r: { name: string; args: string },
-  ctx: CommandContext,
-  stickerMedia?: ToolMedia,
-): Promise<ToolResult> => {
+export const runTool = async (r: { name: string; args: string }, ctx: CommandContext): Promise<ToolResult> => {
   if (r.name === 'ai') return failed('[ai] denied — no self-recursion')
   if (r.name === 'pinterest') return failed('[pinterest] skipped — prioritize AI image search; use .pinterest only when user explicitly asks')
   const cmd = await getCommand(r.name)
@@ -60,10 +54,8 @@ export const runTool = async (
     // below actually send. Track those, or reply-only tools (kick, delete...)
     // look "already shown" and the AI stays silent.
     let visible = false
-    const useFallback = !!stickerMedia && ctx.mtype !== 'stickerMessage' && ctx.quoted?.mtype !== 'stickerMessage'
     const sub: CommandContext = {
       ...ctx,
-      ...(useFallback ? { mtype: stickerMedia.mtype, mimetype: stickerMedia.mimetype, download: stickerMedia.download } : {}),
       text: r.args,
       args: r.args ? r.args.split(/\s+/) : [],
       reply: async (t) => { captured.push(t) },
@@ -104,7 +96,6 @@ export const runTool = async (
       text: `[${r.name}]${captured.length ? ' ' + captured.join(' | ') : ' (ok)'}`,
       sent: visible,
       failed: false,
-      ...(visible && cmd.name === 'favsticker' ? { keepReply: true } : {}),
     }
   } catch (err) {
     return failed(`[${r.name}] errored: ${(err as Error).message}`)
