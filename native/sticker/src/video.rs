@@ -9,12 +9,12 @@ use openh264::OpenH264API;
 use webp_animation::prelude::*;
 
 const SIZE: u32 = 512;
-const MAX_FRAMES: usize = 168;
-const MAX_DURATION_MS: u32 = 7000;
+const MAX_FRAMES: usize = 240;
+const MAX_DURATION_MS: u32 = 10_000;
 const TARGET_FPS: u32 = 24;
-const MAX_BYTES: usize = 500 * 1024;
+pub(crate) const DEFAULT_MAX_BYTES: usize = 500 * 1024;
 
-pub fn convert_video(data: &[u8], output: &str, max_ms: Option<u32>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn convert_video(data: &[u8], output: &str, max_ms: Option<u32>, max_bytes: usize) -> Result<(), Box<dyn std::error::Error>> {
   // a caller-trimmed sticker (sound stickers: the picture must end with the
   // sound) can only shorten, never lengthen, the default
   let limit = max_ms.map_or(MAX_DURATION_MS, |ms| ms.clamp(200, MAX_DURATION_MS));
@@ -109,7 +109,7 @@ pub fn convert_video(data: &[u8], output: &str, max_ms: Option<u32>) -> Result<(
     return Err("no decodable frames".into());
   }
 
-  write_animated(&frames, total_ms, output)
+  write_animated(&frames, total_ms, output, max_bytes)
 }
 
 /// Evenly spaced frame indices, including the first and last frame.
@@ -239,6 +239,19 @@ mod tests {
       "24 fps timestamps must stay at 41/42 ms steps"
     );
   }
+
+  #[test]
+  fn ten_second_clip_keeps_24_fps() {
+    let picked = sample_indices(300, 240);
+    assert_eq!(picked.len(), 240);
+    assert_eq!(picked[0], 0);
+    assert_eq!(picked[239], 299);
+    let ts = frame_timestamps(10_000, 240);
+    assert_eq!(ts.len(), 240);
+    assert_eq!(ts[0], 0);
+    assert_eq!(10_000 - ts[239], 42);
+    assert!(ts.windows(2).all(|w| matches!(w[1] - w[0], 41 | 42)));
+  }
 }
 
 // Lower quality before dropping frames, so motion stays at 24 fps as long as possible.
@@ -265,10 +278,10 @@ const ENCODE_ATTEMPTS: &[(usize, f32)] = &[
   (8, 20.0),
 ];
 
-pub(crate) fn write_animated(frames: &[RgbaImage], total_ms: u32, output: &str) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn write_animated(frames: &[RgbaImage], total_ms: u32, output: &str, max_bytes: usize) -> Result<(), Box<dyn std::error::Error>> {
   let total = total_ms.max(100);
   let timestamps = frame_timestamps(total, frames.len());
-  write_animated_at(frames, &timestamps, total, output)
+  write_animated_at(frames, &timestamps, total, output, max_bytes)
 }
 
 pub(crate) fn write_animated_at(
@@ -276,6 +289,7 @@ pub(crate) fn write_animated_at(
   timestamps: &[u32],
   total_ms: u32,
   output: &str,
+  max_bytes: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
   if frames.is_empty() {
     return Err("no frames to encode".into());
@@ -297,7 +311,7 @@ pub(crate) fn write_animated_at(
       encoder.add_frame(frames[idx].as_raw(), ts as i32)?;
     }
     let done = encoder.finalize(total as i32)?;
-    if done.as_ref().len() <= MAX_BYTES {
+    if done.as_ref().len() <= max_bytes {
       std::fs::write(output, done.as_ref())?;
       return Ok(());
     }

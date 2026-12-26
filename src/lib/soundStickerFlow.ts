@@ -2,8 +2,7 @@
 // then asks for the sound, and only the sender's answer is accepted — for one
 // minute, after which the session (and its timer) dies with a notice.
 //
-// WhatsApp caps sound stickers at 10 s (5 s when the sound comes from the video
-// the sticker is made from) — the native side trims, always.
+// WhatsApp sound stickers are capped at 10 s — the native side trims, always.
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -32,14 +31,15 @@ const STICKER_BIN = join(
   process.platform === 'win32' ? 'sticker.exe' : 'sticker',
 )
 
-const VISUAL = 10 // seconds, sticker from a picture / separate audio
-const ANIMATED = 5 // seconds, sticker from a video (WA keeps the video's own sound short)
+const MAX_SECONDS = 10
+// Sound stickers may upload up to 1 MB for the image.
+const MAX_STICKER_BYTES = 1_000_000
 
 // A `bin/sticker` built before the `--max-ms` flag existed answers with its
 // usage block and exits 1 — the whole `.ss` then failed with an error the user
 // could do nothing about. The bot rebuilds stale sidecars at boot
 // (src/lib/sidecars.ts) but cargo may be missing, so retry with the untrimmed
-// argv: a 7 s sticker next to a 5 s sound beats no sticker at all.
+// argv: a longer sticker beats no sticker at all.
 const noFlag = (err: unknown): boolean =>
   /\busage: sticker\b|(?:unexpected|unknown) argument/.test(String((err as { stderr?: string })?.stderr ?? ''))
 
@@ -175,13 +175,14 @@ const build = async (
 
     const packName = cfg('stickerPack', 'Wakaru')
     const author = cfg('stickerAuthor', '')
-    // A video sticker's animation and its sound have to end together: the audio
-    // is cut at ANIMATED seconds, so the picture has to be too (sticker.exe
-    // defaults to 7 s, which leaves the tail of the sticker playing in silence).
-    const trim = s.video ? ['--max-ms', String(s.maxSeconds * 1000)] : []
+    // Picture and sound must end together; trim the video to the same limit.
+    const flags = [
+      ...(s.video ? ['--max-ms', String(s.maxSeconds * 1000)] : []),
+      '--max-bytes', String(MAX_STICKER_BYTES),
+    ]
     const args = packName || author ? [stickerIn, stickerOut, packName, author] : [stickerIn, stickerOut]
-    if (!(await runSticker(STICKER_BIN, [...trim, ...args], trim.length ? args : []))) {
-      logger.warn('stale bin/sticker (no --max-ms): sticker may outlast its sound — rebuild with: npm run build:sticker')
+    if (!(await runSticker(STICKER_BIN, [...flags, ...args], args))) {
+      logger.warn('stale bin/sticker: sticker may outlast its sound or exceed limits — rebuild with: npm run build:sticker')
     }
     const sticker = await readFile(stickerOut)
 
@@ -239,7 +240,7 @@ export const startSoundSticker = async (ctx: CommandContext): Promise<void> => {
       sender: ctx.sender,
       download: visual.download,
       video,
-      maxSeconds: video ? ANIMATED : VISUAL,
+      maxSeconds: MAX_SECONDS,
       at: Date.now(),
     }
     // run() is already inside the command slot pool
@@ -254,7 +255,7 @@ export const startSoundSticker = async (ctx: CommandContext): Promise<void> => {
     sender: ctx.sender,
     download: visual.download,
     video,
-    maxSeconds: video ? ANIMATED : VISUAL,
+    maxSeconds: MAX_SECONDS,
     at: Date.now(),
   }
   pending.set(key, s)

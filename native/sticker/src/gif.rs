@@ -5,13 +5,13 @@ use image::{AnimationDecoder, RgbaImage};
 
 use super::video::{frame_timestamps, rgba_to_512, write_animated_at};
 
-const MAX_DURATION_MS: u64 = 7000;
+const MAX_DURATION_MS: u64 = 10_000;
 const TARGET_FPS: u64 = 24;
-const MAX_FRAMES: usize = 168;
+const MAX_FRAMES: usize = 240;
 // decode cap: headroom for stride sampling, bounds time/RAM on hostile gifs
 const DECODE_CAP: usize = MAX_FRAMES * 4;
 
-pub fn convert_gif(data: &[u8], output: &str) -> Result<(), Box<dyn std::error::Error>> {
+pub fn convert_gif(data: &[u8], output: &str, max_bytes: usize) -> Result<(), Box<dyn std::error::Error>> {
   let decoder = GifDecoder::new(Cursor::new(data))?;
   // Frame and its start time in ms.
   let mut frames: Vec<(RgbaImage, u32)> = Vec::new();
@@ -43,7 +43,7 @@ pub fn convert_gif(data: &[u8], output: &str) -> Result<(), Box<dyn std::error::
     // Already at or below 24 fps: keep the original timing.
     let starts: Vec<u32> = frames.iter().map(|(_, start)| *start).collect();
     let imgs: Vec<RgbaImage> = frames.into_iter().map(|(img, _)| img).collect();
-    return write_animated_at(&imgs, &starts, total, output);
+    return write_animated_at(&imgs, &starts, total, output, max_bytes);
   }
 
   // Fast GIF: sample to the 24 fps grid and keep the original duration.
@@ -66,12 +66,13 @@ pub fn convert_gif(data: &[u8], output: &str) -> Result<(), Box<dyn std::error::
     .into_iter()
     .map(|i| slots[i].take().expect("selected GIF frame"))
     .collect();
-  write_animated_at(&imgs, &picked_ts, total, output)
+  write_animated_at(&imgs, &picked_ts, total, output, max_bytes)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::video::DEFAULT_MAX_BYTES;
 
   fn sample_gif() -> Vec<u8> {
     let mut buf = Vec::new();
@@ -115,7 +116,7 @@ mod tests {
   fn animated_gif_converts_to_webp() {
     let data = sample_gif();
     let out = std::env::temp_dir().join(format!("wakaru-test-{}.webp", std::process::id()));
-    convert_gif(&data, out.to_str().unwrap()).unwrap();
+    convert_gif(&data, out.to_str().unwrap(), DEFAULT_MAX_BYTES).unwrap();
     let bytes = std::fs::read(&out).unwrap();
     std::fs::remove_file(&out).ok();
     assert!(&bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP");
@@ -141,7 +142,7 @@ mod tests {
       }
     }
     let out = std::env::temp_dir().join(format!("wakaru-test-fast-{}.webp", std::process::id()));
-    convert_gif(&buf, out.to_str().unwrap()).unwrap();
+    convert_gif(&buf, out.to_str().unwrap(), DEFAULT_MAX_BYTES).unwrap();
     let bytes = std::fs::read(&out).unwrap();
     std::fs::remove_file(&out).ok();
     let (frames, total) = anim_stats(&bytes);

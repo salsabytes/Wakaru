@@ -132,7 +132,7 @@ const STRINGS: Record<string, Record<string, string>> = {
       '😖 sumbernya nggak bisa kasih file itu sekarang. Daftar hasilnya masih aktif — balas nomor lain ya, mis. *2 mp3*.',
     stickerUsage: 'reply ke foto/video/gif, atau kirim langsung pake .sticker 🛸 — nama pack optional: .sticker <pack>|<author> (mis. .sticker rawr|buatan gweh)',
     soundstickerUsage:
-      '🔊 soundsticker: kirim foto/video (atau reply ke foto/video) pake caption .ss — nanti bot minta suaranya. maksimal 10 detik (5 detik kalau dari video)',
+      '🔊 soundsticker: kirim foto/video (atau reply ke foto/video) pake caption .ss — nanti bot minta suaranya. maksimal 10 detik',
     soundstickerAskAudio:
       '🖼️ oke, fotonya udah aku pegang. sekarang kirim voice note / audio-nya ya — balas di chat ini, 1 menit ⏳',
     soundstickerPickSound: '🎬 video-nya udah aku pegang. mau pake suara dari video itu, atau kirim audio sendiri?',
@@ -303,7 +303,7 @@ const STRINGS: Record<string, Record<string, string>> = {
       '😖 the source can\'t serve that file right now. The result list is still active — reply with another number, e.g. *2 mp3*.',
     stickerUsage: 'reply to a photo/video/gif, or send one directly with .sticker 🛸 — optional pack name: .sticker <pack>|<author> (e.g. .sticker rawr|made by me)',
     soundstickerUsage:
-      '🔊 soundsticker: send a photo/video (or reply to one) with the .ss caption — the bot then asks for the sound. max 10 seconds (5 when it comes from a video)',
+      '🔊 soundsticker: send a photo/video (or reply to one) with the .ss caption — the bot then asks for the sound. max 10 seconds',
     soundstickerAskAudio:
       '🖼️ got the photo. now send the voice note / audio — just answer in this chat, 1 minute ⏳',
     soundstickerPickSound: '🎬 got the video. use the sound from that video, or send your own audio?',
