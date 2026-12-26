@@ -1,6 +1,7 @@
 import {
   listFavoriteStickers,
   readFavoriteSticker,
+  refreshFavoriteStickers,
   removeFavoriteSticker,
   saveFavoriteSticker,
 } from '../../../lib/ai/aiStickers.ts'
@@ -70,6 +71,7 @@ export async function runFavoriteAction(
   stickerMedia?: ToolMedia,
 ): Promise<ToolResult> {
   try {
+    await refreshFavoriteStickers()
     if (action.action === 'list') {
       const list = listFavoriteStickers()
       if (!list.length) return { text: '[favorite] belum ada stiker favorit yang disimpan', sent: false, failed: false }

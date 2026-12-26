@@ -8,7 +8,7 @@ import { fetchContributors } from '../../../lib/contributors.ts'
 import { describeMessage, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { getAiMood } from '../../../lib/ai/aiHistory.ts'
 import { formatMood } from '../../../lib/ai/aiMood.ts'
-import { formatFavoriteStickersPrompt, listFavoriteStickers } from '../../../lib/ai/aiStickers.ts'
+import { formatFavoriteStickersPrompt, listFavoriteStickers, refreshFavoriteStickers } from '../../../lib/ai/aiStickers.ts'
 import { getGrounding } from '../../../lib/ai/aiKnowledge.ts'
 import { AGENT_RULES } from '../../../lib/ai/agentFiles.ts'
 import { formatTaskScratchpad } from '../../../lib/ai/aiTask.ts'
@@ -182,6 +182,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     buildContext(ctx, { recentLimit: opts.recentLimit, includeMembers: opts.includeMembers, sinceMs: opts.sinceMs }),
     fetchContributors(),
     listCommands(),
+    refreshFavoriteStickers(),
   ])
   const grounding = getGrounding(ctx.chat)
   const memory = formatMemory(histKey)

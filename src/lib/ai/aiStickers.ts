@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import type { Dirent } from 'node:fs'
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DATA_DIR, readJson, register, saveJsonNow } from '../disk.ts'
 
-export const FAVORITE_STICKERS_FILE = 'favorite-stickers.json'
 export const FAVORITE_STICKERS_DIR = 'favorite-stickers'
+export const FAVORITE_STICKERS_FILE = `${FAVORITE_STICKERS_DIR}/index.json`
+const LEGACY_STICKERS_FILE = 'favorite-stickers.json'
 export const MAX_FAVORITE_STICKER_BYTES = 2 * 1024 * 1024
 const MAX_FAVORITE_STICKERS = 200
 const NAME_MAX = 48
@@ -115,7 +117,8 @@ const normalizeStored = (value: unknown): FavoriteSticker | undefined => {
   return { id, name, tags, description, addedAt, ...(usedAt ? { usedAt } : {}), uses }
 }
 
-const storedStickers = readJson<unknown>(FAVORITE_STICKERS_FILE, [])
+const legacyStored = readJson<unknown>(LEGACY_STICKERS_FILE, undefined)
+const storedStickers = readJson<unknown>(FAVORITE_STICKERS_FILE, legacyStored ?? [])
 if (Array.isArray(storedStickers)) {
   for (const entry of storedStickers) {
     const sticker = normalizeStored(entry)
@@ -123,6 +126,80 @@ if (Array.isArray(storedStickers)) {
   }
 }
 register(FAVORITE_STICKERS_FILE, () => favoriteStickers)
+
+// Drop a human-named `.webp` (e.g. `sedih-sad.webp`) into the favorite folder
+// and the bot adopts it automatically. Managed files stay `<hash>.webp`.
+const discoverDroppedStickers = async (): Promise<boolean> => {
+  let entries: Dirent[] = []
+  try {
+    entries = await readdir(stickerDir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  const known = new Set(favoriteStickers.map((s) => s.id))
+  let changed = false
+  for (const entry of entries) {
+    if (!entry.isFile() || !/\.webp$/i.test(entry.name)) continue
+    const stem = entry.name.replace(/\.webp$/i, '')
+    if (ID_RE.test(stem.toLowerCase())) continue // managed file, metadata owns its name
+    const src = join(stickerDir, entry.name)
+    try {
+      const st = await stat(src)
+      if (st.size < 12 || st.size > MAX_FAVORITE_STICKER_BYTES) continue
+      const data = await readFile(src)
+      if (!isWebpSticker(data)) continue
+      const id = createHash('sha256').update(data).digest('hex').slice(0, 12)
+      const dest = join(stickerDir, `${id}.webp`)
+      if (dest !== src) {
+        if (!known.has(id)) await rename(src, dest)
+        else await unlink(src).catch(() => {})
+      }
+      if (known.has(id)) continue
+      const name = clean(wordsOf(stem).join(' '), NAME_MAX).toLowerCase() || 'favorit'
+      const tags = normalizeStickerTags([], stem)
+      favoriteStickers.push({ id, name, tags, description: '', addedAt: st.mtimeMs || Date.now(), uses: 0 })
+      known.add(id)
+      changed = true
+    } catch {
+      continue
+    }
+  }
+  return changed
+}
+
+let refreshing: Promise<void> | undefined
+
+/** Scan the favorites folder for newly dropped files and migrate legacy metadata. */
+export function refreshFavoriteStickers(): Promise<void> {
+  if (refreshing) return refreshing
+  refreshing = (async () => {
+    const changed = await discoverDroppedStickers()
+    if (changed) {
+      await mkdir(stickerDir, { recursive: true })
+      await saveJsonNow(FAVORITE_STICKERS_FILE)
+    }
+  })().finally(() => {
+    refreshing = undefined
+  })
+  return refreshing
+}
+
+{
+  const migrated = legacyStored !== undefined
+  const discovered = await discoverDroppedStickers()
+  if (migrated || discovered) {
+    await mkdir(stickerDir, { recursive: true })
+    await saveJsonNow(FAVORITE_STICKERS_FILE)
+    if (migrated && legacyStored !== undefined) {
+      try {
+        const saved = JSON.parse(await readFile(join(DATA_DIR, FAVORITE_STICKERS_FILE), 'utf8'))
+        if (Array.isArray(saved)) await unlink(join(DATA_DIR, LEGACY_STICKERS_FILE)).catch(() => {})
+      } catch {
+        // keep the legacy file if the new folder index could not be verified
+      }
+    }
+  }
+}
 
 export const listFavoriteStickers = (): FavoriteSticker[] => favoriteStickers.map(clone)
 

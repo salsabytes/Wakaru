@@ -1,6 +1,6 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -219,4 +219,25 @@ test('AI can save from pending media and send a reaction sticker while keeping r
   assert.equal(miss.failed, false)
   assert.equal(miss.sent, false)
   assert.match(miss.text, /nggak nemu stiker favorit/)
+})
+
+test('favorite stickers live in one folder and auto-discover dropped WebP files', async () => {
+  assert.ok(stickers.FAVORITE_STICKERS_FILE.startsWith(`${stickers.FAVORITE_STICKERS_DIR}/`))
+  const folder = join(dir, stickers.FAVORITE_STICKERS_DIR)
+  await mkdir(folder, { recursive: true })
+  const data = webp(9)
+  await writeFile(join(folder, 'senang-happy.webp'), data)
+  await stickers.refreshFavoriteStickers()
+
+  const found = stickers.findFavoriteSticker('happy')
+  assert.equal(found?.name, 'senang happy')
+  const entries = await readdir(folder)
+  assert.ok(entries.includes(`${found!.id}.webp`))
+  assert.ok(!entries.includes('senang-happy.webp'))
+  assert.ok(entries.includes('index.json'))
+
+  const got = await stickers.readFavoriteSticker('senang')
+  assert.ok(got?.data.equals(data))
+  const raw = JSON.parse(await readFile(join(dir, stickers.FAVORITE_STICKERS_FILE), 'utf8'))
+  assert.ok(raw.some((s: any) => s.id === found!.id && s.name === 'senang happy'))
 })
