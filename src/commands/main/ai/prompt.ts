@@ -8,6 +8,7 @@ import { fetchContributors } from '../../../lib/contributors.ts'
 import { describeMessage, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { getAiMood } from '../../../lib/ai/aiHistory.ts'
 import { formatMood } from '../../../lib/ai/aiMood.ts'
+import { formatFavoriteStickersPrompt, listFavoriteStickers } from '../../../lib/ai/aiStickers.ts'
 import { getGrounding } from '../../../lib/ai/aiKnowledge.ts'
 import { AGENT_RULES } from '../../../lib/ai/agentFiles.ts'
 import { formatTaskScratchpad } from '../../../lib/ai/aiTask.ts'
@@ -185,6 +186,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
   const grounding = getGrounding(ctx.chat)
   const memory = formatMemory(histKey)
   const mood = formatMood(getAiMood(histKey))
+  const favoriteStickers = formatFavoriteStickersPrompt(listFavoriteStickers())
   const task = opts.activeTask || formatTaskScratchpad(histKey)
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   const lang = language()
@@ -248,6 +250,8 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     // Keep fresh dynamic context near the top: the AI endpoint truncates very long system prompts (~8k chars).
     'CONTEXT:',
     context,
+    '',
+    favoriteStickers,
     '',
     ...DECISION_RUBRIC,
     ...(intentLine ? ['', intentLine] : []),

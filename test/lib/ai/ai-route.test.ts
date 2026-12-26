@@ -1,7 +1,7 @@
 ﻿import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { extractChatRecapCount, isChatRecapRequest, isUrlResearchRequest, isImageRequest } from '../../../src/lib/ai/aiRoute.ts'
+import { extractChatRecapCount, heuristicIntent, isChatRecapRequest, isUrlResearchRequest, isImageRequest } from '../../../src/lib/ai/aiRoute.ts'
 
 test('extractChatRecapCount detects recap count', () => {
   assert.equal(extractChatRecapCount('coba rekap 20 chat terakhir'), 20)
@@ -31,4 +31,9 @@ test('isImageRequest detects image asks', () => {
   assert.equal(isImageRequest('carikan gambar kucing'), true)
   assert.equal(isImageRequest('wallpaper anime'), true)
   assert.equal(isImageRequest('rekap 20 chat terakhir'), false)
+})
+
+test('favorite sticker requests route as bot actions in fallback', () => {
+  assert.equal(heuristicIntent('simpan stiker ini ke favorit').intent, 'bot_action')
+  assert.equal(heuristicIntent('kirim stiker sedih dong').intent, 'bot_action')
 })

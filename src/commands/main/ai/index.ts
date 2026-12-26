@@ -18,7 +18,7 @@ import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest,
 import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
-import { parseRuns, runTool } from './tools.ts'
+import { parseRuns, runTool, stripRunMarkers, type ToolMedia } from './tools.ts'
 import { autoChecks, checkLabel, extractChecks, runChecks } from './checks.ts'
 
 const MAX_ROUNDS = AI_FREE ? 6 : 4
@@ -61,7 +61,7 @@ const describeAiMsg = (m: ChatMsg): string => {
 
 const MEDIA_TYPES = new Set(['imageMessage', 'documentMessage', 'videoMessage', 'audioMessage', 'stickerMessage'])
 const ASKS_MEDIA =
-  /(gambar|foto|image|photo|picture|sticker|stiker|video|audio|suara|voice|dokumen|document|pdf|file|lampiran|attachment|screenshot|ss\b|selfie|wajah|muka|orang|baju|warna|objek|tulisan|teks\s+di|apa\s+ini|ini\s+apa|siapa|liat|lihat|baca|analisis|jelasin|jelaskan|deskripsi|describe|read\s+(this|the)|what.+?(this|image|photo|picture)|who.+?(this|that))/i
+  /(gambar|foto|image|photo|picture|sticker|stiker|favorit|favorite|favsticker|simpan|simpen|save|jadikan|video|audio|suara|voice|dokumen|document|pdf|file|lampiran|attachment|screenshot|ss\b|selfie|wajah|muka|orang|baju|warna|objek|tulisan|teks\s+di|apa\s+ini|ini\s+apa|siapa|liat|lihat|baca|analisis|jelasin|jelaskan|deskripsi|describe|read\s+(this|the)|what.+?(this|image|photo|picture)|who.+?(this|that))/i
 
 const asksAboutMedia = (text: string): boolean => ASKS_MEDIA.test(String(text || ''))
 
@@ -147,12 +147,14 @@ interface RunOpts {
   // Fires after each tool runs: one short "step + real output" line.
   // The caller keeps these so a follow-up message can resume the task.
   onToolLog?: (entry: string) => void
+  stickerMedia?: ToolMedia
 }
 
 interface ExchangeResult {
   text: string | null
   toolsRun: number
   images?: AiImage[]
+  stickerSent?: boolean
 }
 
 const DENIES_TOOL_ACCESS =
@@ -736,11 +738,18 @@ const runExchange = async (
     const results: string[] = []
     let sent = false
     let failed = false
+    let keepReply = false
     for (const r of runs) {
-      const out = await runTool(r, ctx)
+      const out = await runTool(r, ctx, r.name === 'favsticker' ? opts?.stickerMedia : undefined)
       results.push(out.text)
       sent ||= out.sent
       failed ||= out.failed
+      keepReply ||= !!out.keepReply
+    }
+    if (sent && keepReply && !failed) {
+      const visible = stripRunMarkers(clean)
+      await done()
+      return { text: visible || null, toolsRun, images, stickerSent: true }
     }
     if (sent && !failed) { await done(); return { text: null, toolsRun, images } }
     msgs.push({ role: 'assistant', content: reply })
@@ -771,6 +780,14 @@ export default {
     const wantsMedia = asksAboutMedia(query)
     const pendingFiles = directFiles.length ? [] : (wantsMedia ? getPendingAiFiles(histKey) : [])
     const { attach: files, inline } = splitTextFiles([...pendingFiles, ...directFiles].slice(-MAX_AI_FILES))
+    const pendingSticker = pendingFiles.slice().reverse().find((f) => f.mime === 'image/webp' || f.name === 'sticker.webp')
+    const stickerMedia: ToolMedia | undefined = pendingSticker
+      ? {
+          mtype: 'stickerMessage',
+          mimetype: 'image/webp',
+          download: async () => Buffer.from(String(pendingSticker.data || ''), 'base64'),
+        }
+      : undefined
 
     const memIntent = handleMemoryIntent(histKey, query)
     if (memIntent) {
@@ -907,7 +924,7 @@ export default {
     const continuingRepoTask = !!(prevTask && prevTask.status === 'active' && isActiveRepoTask(histKey))
     if (continuingRepoTask && !TOPIC_BREAK.test(query) && !forced && !asksChatRecap) {
       const q = query.trim()
-      const explicitBotTarget = /\b(stiker|sticker|download|unduh|ytmp3|ytmp4|play\b|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|upscale|brat|toimg|toaudio|menu|wiki|ping)\b/i.test(q)
+      const explicitBotTarget = /\b(stiker|sticker|favorit|favorite|favsticker|download|unduh|ytmp3|ytmp4|play\b|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|upscale|brat|toimg|toaudio|menu|wiki|ping)\b/i.test(q)
       const follow =
         /^(iya|ya|yap|yoi|ok|oke|gas|lanjut|sip|boleh|coba|cobain|tes|test|preview|demo|run|jalanin|kirim|send)(\b.*)?$/i.test(q) ||
         (q.length <= 60 && CONTINUE_HINT.test(q))
@@ -964,6 +981,7 @@ export default {
     let finalText: string | null = ''
     let toolsRun = 0
     let images: AiImage[] | undefined
+    let stickerSent = false
     const repo: RepoSession | undefined = repoEnabled ? {} : undefined
     // Carry real tool results across messages so follow-ups resume.
     // Without this, every new message starts from zero and re-reads the same files.
@@ -1006,10 +1024,12 @@ export default {
           canWrite,
           intent: decision,
           onToolLog: (entry) => { toolLog.push(entry) },
+          stickerMedia,
         })
         finalText = ex.text
         toolsRun = ex.toolsRun
         images = ex.images
+        stickerSent = !!ex.stickerSent
       } catch (err) {
         finalText = `[error] ${(err as Error).message}`
       } finally {
@@ -1066,17 +1086,23 @@ export default {
       updateTask(histKey, { status: 'active', needsWrite: true, notes: ['no file changed'] })
     }
 
-    if (finalText === null) return
+    if (finalText === null) {
+      if (stickerSent && pendingFiles.length) clearPendingAiFiles(histKey)
+      return
+    }
 
     const parsedMood = extractMoodReply(finalText)
     finalText = parsedMood.text
+    if (parsedMood.mood) setAiMood(histKey, parsedMood.mood)
 
     if (finalText.trim()) {
       const dropped = saveAiHistory(histKey, userText, finalText, files)
-      if (parsedMood.mood) setAiMood(histKey, parsedMood.mood)
       if (pendingFiles.length) clearPendingAiFiles(histKey)
       if (dropped.length) scheduleDropSummary(histKey, dropped, (m) => askLLM(m))
       scheduleMemoryRefresh(histKey, getAiHistory(histKey), (m) => askLLM(m))
+    } else if (stickerSent) {
+      if (pendingFiles.length) clearPendingAiFiles(histKey)
+      return
     } else {
       finalText = await tx('aiEmpty')
     }
