@@ -28,6 +28,12 @@ const ACTIONS: Record<string, FavoriteActionName> = {
 const SEND_ALL = /^(?:all|semua|semuanya|\*|all\s+(?:stickers?|favorites?)|semua\s+(?:stiker|sticker)(?:\s+favorit)?)(?:\s+favorit)?$/i
 const MAX_SEND_ALL = 10
 
+const ASK_SEND = /\b(?:kirim(?:in|kan)?|send|kasih|beri|coba|minta)\b[\s\S]{0,50}\b(?:stiker|sticker)\b/i
+const ASK_SEND_ALL = /\b(?:kirim(?:in|kan)?|send|kasih|beri|minta|coba)\b[\s\S]{0,40}\b(?:semua|all)\b(?:\s+(?:stiker|sticker|favorit|favorite))?\b|\b(?:stiker|sticker|favorit|favorite)\b[\s\S]{0,20}\b(?:semua|all)\b/i
+const ASK_SAVE = /\b(?:simpan|save|tambah|add|favorit(?:kan)?|jadikan|jadiin)\b[\s\S]{0,40}\b(?:stiker|sticker)\b|\b(?:stiker|sticker)\b[\s\S]{0,30}\b(?:favorit|favorite)\b/i
+const ASK_LIST = /\b(?:list|daftar|lihat|apa\s+aja|koleksi)\b[\s\S]{0,40}\b(?:stiker|sticker)\b|\b(?:stiker|sticker)\b[\s\S]{0,30}\b(?:apa\s+aja|mana\s+aja)\b/i
+const EXPLICIT_REACT = /^(?:😂|😭|😡|😤|😳|🥺|😍|🥰|😱|😴|🤔|😐|😎|👍|👎|🔥|💀|🙏|❤️|💔|😅|😆|🤣|🙂|🙃|😌|😔|😢|😮|🤯|😩|😑|😤)+$/u
+
 const FAV_MARKER = /@fav[ \t]+([a-z]+)(?:[ \t]+([^\n]*))?/gi
 
 // Hidden AI markers, e.g. `@fav save sedih | sedih, sad | muka nangis` or `@fav send sad`.
@@ -161,6 +167,74 @@ export async function runFavoriteAction(
   } catch (err) {
     return { text: `[favorite] errored: ${(err as Error).message}`, sent: false, failed: true }
   }
+}
+
+export interface AutoFavoriteInput {
+  query: string
+  reply: string
+  mood?: { label?: string; reason?: string }
+  canSendAll?: boolean
+}
+
+const moodWords = (mood?: { label?: string; reason?: string }): string[] => {
+  const raw = `${String(mood?.label ?? '')} ${String(mood?.reason ?? '')}`.trim()
+  return raw ? raw.split(/[^a-z0-9]+/i).map((s) => s.toLowerCase()).filter(Boolean) : []
+}
+
+const stripAskWords = (text: string): string =>
+  String(text || '')
+    .replace(/\b(?:coba|tolong|dong|dongg|pls|please|kirim(?:in|kan)?|send|kasih|beri|minta|mana|stiker|sticker|favorit|favorite|yang|dong|itu|ini|ya|yah|iyaa|iya|aku|kamu|wakaru)\b/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+export async function maybeAutoFavoriteSticker(
+  input: AutoFavoriteInput,
+  ctx: CommandContext,
+): Promise<ToolResult | undefined> {
+  await refreshFavoriteStickers()
+  const all = listFavoriteStickers()
+  if (!all.length) return undefined
+
+  const query = String(input.query || '').trim()
+  const reply = String(input.reply || '').trim()
+  if (!query) return undefined
+  if (EXPLICIT_REACT.test(reply)) return undefined
+
+  const wantsAll = input.canSendAll !== false && ASK_SEND_ALL.test(query)
+  if (wantsAll) {
+    return await runFavoriteAction({ action: 'send', args: 'all' }, ctx)
+  }
+
+  const wantsSave = ASK_SAVE.test(query)
+  const wantsList = ASK_LIST.test(query)
+  const explicit = ASK_SEND.test(query) && !wantsSave && !wantsList
+  const mood = moodWords(input.mood)
+  const moodQuery = mood.join(' ')
+  const cleaned = stripAskWords(query)
+
+  // Don't auto-send when the user is managing/listing stickers (unless they also asked to send).
+  if ((wantsSave || wantsList) && !ASK_SEND.test(query)) return undefined
+
+  let picked = cleaned ? await readFavoriteSticker(cleaned) : undefined
+  if (!picked && explicit && query) picked = await readFavoriteSticker(query)
+  if (!picked && moodQuery) picked = await readFavoriteSticker(moodQuery)
+
+  // Explicit ask: if user just said "kirim stickernya" with no clear name, send
+  // the most recent favorite so the bot still feels responsive.
+  if (!picked && explicit && !cleaned) {
+    const last = all[all.length - 1]
+    if (last) picked = await readFavoriteSticker(last.id)
+  }
+
+  // For non-explicit requests, only auto-send when mood gives a clear match.
+  if (!picked) return undefined
+  if (!explicit && !mood.length) return undefined
+
+  // Don't tack a sticker onto long technical/code answers.
+  if (!explicit && (reply.length > 420 || /```|<!doctype\s+html|https?:\/\//i.test(reply))) return undefined
+
+  return await runFavoriteAction({ action: 'send', args: picked.sticker.name }, ctx)
 }
 
 export async function runFavoriteActions(

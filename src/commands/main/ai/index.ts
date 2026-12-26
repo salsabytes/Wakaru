@@ -9,7 +9,7 @@ import { tx } from '../../../lib/lang.ts'
 import { logger } from '../../../lib/logger.ts'
 import { fetchBuffer, UA } from '../../../lib/api/http.ts'
 import { sendRichParts } from '../../../lib/wa/richmsg.ts'
-import { clearAiHistory, clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, setAiMood, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
+import { clearAiHistory, clearPendingAiFiles, getAiHistory, getAiMood, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, setAiMood, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
 import { extractMoodReply } from '../../../lib/ai/aiMood.ts'
 import { clearHandoff, handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { clearPendingAiAsk, setPendingAiAsk } from '../../../lib/ai/aiAsk.ts'
@@ -19,7 +19,7 @@ import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, get
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
 import { parseRuns, runTool, stripRunMarkers } from './tools.ts'
-import { parseFavoriteActions, runFavoriteActions, type ToolMedia } from './favorites.ts'
+import { maybeAutoFavoriteSticker, parseFavoriteActions, runFavoriteActions, type ToolMedia } from './favorites.ts'
 import { autoChecks, checkLabel, extractChecks, runChecks } from './checks.ts'
 
 const MAX_ROUNDS = AI_FREE ? 6 : 4
@@ -1133,6 +1133,18 @@ export default {
     const parsedMood = extractMoodReply(finalText)
     finalText = parsedMood.text
     if (parsedMood.mood) setAiMood(histKey, parsedMood.mood)
+
+    if (!stickerSent && finalText.trim() && !finalText.startsWith('?') && !finalText.startsWith('[error]')) {
+      try {
+        const auto = await maybeAutoFavoriteSticker(
+          { query, reply: finalText, mood: parsedMood.mood ?? getAiMood(histKey) ?? undefined },
+          ctx,
+        )
+        if (auto?.sent && !auto.failed) stickerSent = true
+      } catch (err) {
+        logger.warn('auto favorite sticker failed:', (err as Error)?.message ?? err)
+      }
+    }
 
     if (finalText.trim()) {
       const dropped = saveAiHistory(histKey, userText, finalText, files)

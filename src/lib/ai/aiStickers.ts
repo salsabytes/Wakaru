@@ -342,8 +342,9 @@ export function formatFavoriteStickersPrompt(list = favoriteStickers): string {
     }
   }
   lines.push(
-    '- Do favorite stickers yourself automatically — never tell the user to run a command. When the user asks to save/favorite a sticker or says a sticker is a favorite: look at the attached/replied sticker image, then output the hidden line @fav save <short lowercase name> | <comma tags> | <short description> (no backticks). Name it from what it shows/feels; tags must include the mood in Indonesian + English plus visual keywords (e.g. sedih, sad, nangis). Hidden marker: never mention it.',
-    '- Send a saved sticker on your own when your current mood/reaction genuinely fits one (max 1 per reply; skip if none fits): output the hidden line @fav send <name or mood> and keep a short text reaction next to it if you want. If the user explicitly asks to send all/semua favorite stickers, output @fav send all (sends up to 10 newest). Only list/remove when asked with @fav list or @fav remove <name>. Never invent a sticker that is not attached/saved.',
+    '- You manage favorite stickers yourself (no command instructions to the user). Save when user asks to save/favorite a sticker or says "ini favorit": output hidden line @fav save <short lowercase name> | <comma tags> | <short description> (no backticks). Name from what it shows/feels; tags must include Indonesian+English mood plus visual keywords (e.g. sedih, sad, nangis, anime).',
+    '- Be interactive with stickers: when user asks to send/kirim a sticker, you MUST output hidden line @fav send <name-or-mood> (or @fav send all if they asked for all/semua) and also write a short natural reaction text. When your mood/reaction clearly matches a saved sticker, proactively add @fav send <name-or-mood> on its own line (max 1 per reply) with a short natural text. Pick by mood/name from the saved list; never invent unsaved stickers. Hidden marker: never mention it.',
+    '- Only list/remove when asked: @fav list or @fav remove <name>.',
   )
   return lines.join('\n')
 }

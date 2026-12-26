@@ -221,3 +221,31 @@ test('AI still sends favorite stickers when the owner request is misrouted to re
   assert.equal(ctx.sent.length, 1)
   assert.ok(ctx.sent[0]!.equals(data))
 })
+
+test('AI auto-sends a matching favorite sticker when user asks but model forgets marker', async () => {
+  const data = webp(107)
+  await stickers.saveFavoriteSticker({ data, name: 'malu auto e2e', tags: 'malu, shy, blush', description: 'muka malu' })
+  installProvider({ replies: ['hehe, malu-malu gemes nihh 💗'] })
+  const ctx = makeCtx('coba kirim sticker malu dong')
+
+  await ai.run(ctx)
+
+  assert.equal(ctx.sent.length, 1)
+  assert.ok(ctx.sent[0]!.equals(data))
+  assert.deepEqual(ctx.replies, ['hehe, malu-malu gemes nihh 💗'])
+})
+
+test('AI auto-sends mood-matching sticker when model forgets marker', async () => {
+  const data = webp(108)
+  await stickers.saveFavoriteSticker({ data, name: 'sedih auto e2e', tags: 'sedih, sad, nangis', description: 'nangis' })
+  installProvider({
+    replies: ['iyaa aku juga sedih dengernya 😭\n<!--mood:{"label":"sedih","level":4,"reason":"teman cerita sedih"}-->'],
+  })
+  const ctx = makeCtx('aku lagi sedih banget hari ini')
+
+  await ai.run(ctx)
+
+  assert.equal(ctx.sent.length, 1)
+  assert.ok(ctx.sent[0]!.equals(data))
+  assert.deepEqual(ctx.replies, ['iyaa aku juga sedih dengernya 😭'])
+})
