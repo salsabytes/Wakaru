@@ -160,7 +160,7 @@ const frameSize = (type: string, data: Buffer): { width: number; height: number;
 }
 
 // iPhone only plays the sound of an animated sticker, so a still image is
-// wrapped in a one-frame animation lasting as long as the audio.
+// wrapped in a two-frame animation lasting as long as the audio.
 export const animateSoundSticker = (webp: Buffer, seconds: number): Buffer => {
   if (webp.length < 12 || webp.toString('ascii', 0, 4) !== 'RIFF' || webp.toString('ascii', 8, 12) !== 'WEBP') return webp
   const chunks = readChunks(webp)
@@ -185,24 +185,40 @@ export const animateSoundSticker = (webp: Buffer, seconds: number): Buffer => {
   header.writeUIntLE(height - 1, 7, 3)
 
   const anim = Buffer.alloc(6)
-  const frame = Buffer.alloc(16)
-  frame.writeUIntLE(width - 1, 6, 3)
-  frame.writeUIntLE(height - 1, 9, 3)
-  frame.writeUIntLE(Math.min(0xffffff, Math.max(1, Math.round(seconds * 1000))), 12, 3)
-  frame[15] = 0x02 // no blending
-
   const frameData = Buffer.concat([
     ...(alpha ? [webpChunk('ALPH', alpha.data)] : []),
     webpChunk(image.type, image.data),
   ])
-  const out = [
-    webpChunk('VP8X', header),
-    webpChunk('ANIM', anim),
-    webpChunk('ANMF', Buffer.concat([frame, frameData])),
-  ]
-  if (icc) out.push(webpChunk('ICCP', icc.data))
-  if (exif) out.push(webpChunk('EXIF', exif.data))
-  return riffWebp(out)
+
+  const frame = (ms: number): Buffer => {
+    const head = Buffer.alloc(16)
+    head.writeUIntLE(width - 1, 6, 3)
+    head.writeUIntLE(height - 1, 9, 3)
+    head.writeUIntLE(Math.min(0xffffff, Math.max(1, Math.round(ms))), 12, 3)
+    head[15] = 0x02 // no blending
+    return webpChunk('ANMF', Buffer.concat([head, frameData]))
+  }
+
+  const build = (durations: number[]): Buffer => {
+    const out = [
+      webpChunk('VP8X', header),
+      webpChunk('ANIM', anim),
+      ...durations.map(frame),
+    ]
+    if (icc) out.push(webpChunk('ICCP', icc.data))
+    if (exif) out.push(webpChunk('EXIF', exif.data))
+    return riffWebp(out)
+  }
+
+  const totalMs = Math.min(0xffffff, Math.max(1, Math.round(seconds * 1000)))
+  // Two frames instead of one so players see a real animation.
+  if (totalMs >= 2) {
+    const first = Math.floor(totalMs / 2)
+    const two = build([first, totalMs - first])
+    // Keep the 1 MB upload limit; drop the second frame if needed.
+    if (two.length <= 1_000_000) return two
+  }
+  return build([totalMs])
 }
 
 // HMAC of every 64 KiB encrypted block, so streaming clients (iOS) can verify

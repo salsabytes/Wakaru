@@ -6,8 +6,7 @@
 // encoding is opus-pure — both pure Rust, no DLLs.
 //
 // Opus only accepts 8/12/16/24/48 kHz, so everything is resampled to 48 kHz
-// (rubato) before encoding, and downmixed to at most stereo (the sticker
-// format carries no more than that).
+// (rubato) and downmixed to mono, which is what iOS plays for sound stickers.
 //
 // Two input families are handled:
 //   - `OggS` + `OpusHead`: a WhatsApp voice note, decoded by opus-pure directly
@@ -27,6 +26,7 @@ use symphonia::core::meta::MetadataOptions;
 
 const OUT_RATE: usize = 48_000;
 const FRAME: usize = 960; // 20 ms at 48 kHz
+const BITRATE: i32 = 32_000;
 
 // sentinel error that stops syom's streaming decode once the cap is reached
 const AAC_STOP: &str = "wakaru: aac cap reached";
@@ -45,7 +45,7 @@ pub fn run(input: &Path, output: &Path, max_secs: f32) -> Result<Encoded, String
 
   let frame_cap = (max_secs.max(0.2) * OUT_RATE as f32) as usize;
 
-  let (pcm, rate, channels) = if ogg_opus {
+  let (decoded, rate, decoded_channels) = if ogg_opus {
     decode_ogg_opus(file, frame_cap)?
   } else {
     decode_with_symphonia(input, frame_cap).or_else(|err| {
@@ -56,9 +56,13 @@ pub fn run(input: &Path, output: &Path, max_secs: f32) -> Result<Encoded, String
         .map_err(|syom_err| format!("{err} (aac: {syom_err})"))
     })?
   };
-  if pcm.is_empty() {
+  if decoded.is_empty() {
     return Err("no audio decoded".into());
   }
+
+  // Always mono: iOS may play stereo sound stickers silently.
+  let pcm = downmix_to_mono(&decoded, decoded_channels);
+  let channels = 1usize;
 
   // A silent decode would still produce a valid, silent Ogg that the TS side
   // happily sends ("sticker has no sound" with no error anywhere). Peak is
@@ -81,7 +85,7 @@ pub fn run(input: &Path, output: &Path, max_secs: f32) -> Result<Encoded, String
     return Err("audio cancelled out during downmix".into());
   }
 
-  let bitrate = if channels == 1 { 24_000 } else { 32_000 };
+  let bitrate = BITRATE;
   let mut enc = OpusEncoder::new(OUT_RATE as i32, channels, Application::Audio)
     .map_err(|e| format!("opus encoder: {e}"))?;
   enc.bitrate_bps = bitrate;
@@ -352,6 +356,45 @@ fn decode_with_syom(input: &Path, cap: usize) -> Result<(Vec<f32>, usize, usize)
   Ok((planes[0].clone(), rate, 1))
 }
 
+// Average channels to mono, but use the strongest channel when phase
+// cancellation would otherwise leave near-silence.
+fn downmix_to_mono(pcm: &[f32], channels: usize) -> Vec<f32> {
+  if channels <= 1 {
+    return pcm.to_vec();
+  }
+  let frames = pcm.len() / channels;
+  let scale = 1.0 / channels as f32;
+  let mut mono = Vec::with_capacity(frames);
+  let mut channel_energy = vec![0f64; channels];
+  let mut mono_energy = 0f64;
+  for f in 0..frames {
+    let frame = &pcm[f * channels..(f + 1) * channels];
+    let mut sum = 0f32;
+    for (c, &sample) in frame.iter().enumerate() {
+      sum += sample;
+      channel_energy[c] += f64::from(sample) * f64::from(sample);
+    }
+    let value = sum * scale;
+    mono_energy += f64::from(value) * f64::from(value);
+    mono.push(value);
+  }
+  let max_energy = channel_energy.iter().copied().fold(0.0f64, f64::max);
+  // Energy dropped by >99%: channels are out of phase.
+  if max_energy > 0.0 && mono_energy < max_energy * 0.01 {
+    let best = channel_energy
+      .iter()
+      .enumerate()
+      .max_by(|(_, a), (_, b)| a.total_cmp(b))
+      .map_or(0, |(c, _)| c);
+    if channel_energy[best] > 0.0 {
+      return (0..frames)
+        .map(|f| pcm[f * channels + best])
+        .collect();
+    }
+  }
+  mono
+}
+
 // band-limited resample to OUT_RATE; a naive linear pass would alias badly on
 // 44.1 kHz music, which is exactly what users send.
 fn resample(pcm: &[f32], from: usize, channels: usize) -> Result<Vec<f32>, String> {
@@ -410,4 +453,125 @@ pub fn parse_args(args: &[String]) -> Result<(PathBuf, PathBuf, f32), String> {
     None => 10.0,
   };
   Ok((PathBuf::from(&args[1]), PathBuf::from(&args[2]), max))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Bad SBR in the first HE-AAC frame falls back to upsampled core.
+  #[test]
+  fn malformed_first_sbr_header_falls_back_to_upsampled_core() {
+    let sr = 48_000u32;
+    let pcm: Vec<f32> = (0..16_384)
+      .map(|i| 0.3 * (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / sr as f32).sin())
+      .collect();
+    let opts = syom::EncodeOptions::adts()
+      .with_bitrate_bps(48_000)
+      .with_he(true);
+    let mut adts = syom::encode_with(&[pcm], sr, &opts).expect("encode HE-AAC");
+
+    // Find the first ADTS sync after the ID3 tag.
+    let mut off = 0usize;
+    while off + 7 <= adts.len()
+      && !(adts[off] == 0xff && (adts[off + 1] & 0xf0) == 0xf0)
+    {
+      off += 1;
+    }
+    assert!(off + 7 < adts.len(), "ADTS sync not found");
+    // Clear bs_stop_freq in the first SBR header to make its band range invalid.
+    let sbr_stop_freq_bit = off + 7 + 1932 / 8;
+    let mask = 0x80u8 >> (1932 % 8);
+    assert_ne!(adts[sbr_stop_freq_bit] & mask, 0, "expected SBR header bit");
+    adts[sbr_stop_freq_bit] &= !mask;
+
+    let input = std::env::temp_dir().join(format!(
+      "wakaru-soundsticker-sbr-{}.aac",
+      std::process::id()
+    ));
+    std::fs::write(&input, &adts).expect("write fixture");
+    let decoded = decode_with_syom(&input, OUT_RATE * 2);
+    let _ = std::fs::remove_file(&input);
+    let (pcm, rate, _channels) = decoded.expect("malformed SBR must fall back to core");
+    assert_eq!(rate, 48_000);
+    assert!(pcm.len() > 1000);
+    assert!(pcm.iter().any(|v| v.abs() > 0.01));
+  }
+
+  #[test]
+  fn downmix_keeps_in_phase_level_and_rescues_phase_inversion() {
+    let sr = 48_000f32;
+    let tone: Vec<f32> = (0..4800)
+      .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / sr).sin())
+      .collect();
+    let stereo: Vec<f32> = tone.iter().flat_map(|&v| [v, v]).collect();
+    let mono = downmix_to_mono(&stereo, 2);
+    assert_eq!(mono.len(), tone.len());
+    for (got, want) in mono.iter().zip(&tone) {
+      assert!((got - want).abs() < 1e-6, "in-phase stereo must keep its level");
+    }
+
+    let inverted: Vec<f32> = tone.iter().flat_map(|&v| [v, -v]).collect();
+    let mono = downmix_to_mono(&inverted, 2);
+    assert_eq!(mono.len(), tone.len());
+    assert!(
+      mono.iter().fold(0f32, |m, v| m.max(v.abs())) > 0.4,
+      "out-of-phase stereo must fall back to a channel, not cancel to silence"
+    );
+    for (got, want) in mono.iter().zip(&tone) {
+      assert!((got.abs() - want.abs()).abs() < 1e-6);
+    }
+  }
+
+  #[test]
+  fn stereo_input_is_encoded_as_mono_ogg_opus() {
+    let rate = 48_000u32;
+    let frames = rate as usize / 4; // 0.25 s
+    let mut pcm = Vec::with_capacity(frames * 2 * 2);
+    for i in 0..frames {
+      let t = i as f32 / rate as f32;
+      let left = 0.4 * (2.0 * std::f32::consts::PI * 440.0 * t).sin();
+      let right = 0.3 * (2.0 * std::f32::consts::PI * 660.0 * t).sin();
+      pcm.extend_from_slice(&((left * i16::MAX as f32) as i16).to_le_bytes());
+      pcm.extend_from_slice(&((right * i16::MAX as f32) as i16).to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&2u16.to_le_bytes()); // stereo input
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 4).to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+
+    let input = std::env::temp_dir().join(format!(
+      "wakaru-soundsticker-stereo-{}.wav",
+      std::process::id()
+    ));
+    let output = input.with_extension("ogg");
+    std::fs::write(&input, &wav).expect("write stereo wav");
+    let encoded = run(&input, &output, 2.0);
+    let ogg = std::fs::read(&output).unwrap_or_default();
+    let _ = std::fs::remove_file(&input);
+    let _ = std::fs::remove_file(&output);
+
+    let encoded = encoded.expect("stereo input must encode");
+    assert_eq!(encoded.channels, 1);
+    assert_eq!(encoded.bitrate, 32_000);
+    let head = ogg
+      .windows(8)
+      .position(|w| w == b"OpusHead")
+      .expect("OpusHead in output");
+    assert_eq!(ogg[head + 9], 1, "OpusHead channel count must be mono");
+    assert_eq!(
+      u32::from_le_bytes(ogg[head + 12..head + 16].try_into().unwrap()),
+      48_000
+    );
+  }
 }

@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createCipheriv, createHash, createHmac } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createHmac } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { getMediaKeys, proto } from 'baileys'
-import { animateSoundSticker, audioSidecar, ensureSoundStickerEncoding } from '../../../src/lib/wa/soundSticker.ts'
+import { animateSoundSticker, audioSidecar, ensureSoundStickerEncoding, sendSoundSticker } from '../../../src/lib/wa/soundSticker.ts'
 
 // Wire layout of a sound sticker, verified against real ones in the wild
 // (Baileys issue #2932): 134 { 1 { 26: StickerMessage { 24=0, 26: AudioMessage } } }
@@ -159,7 +160,7 @@ const readChunks = (webp: Buffer) => {
   return out
 }
 
-test('a still sticker becomes a one-frame animation lasting as long as the sound', () => {
+test('a still sticker becomes a two-frame animation lasting as long as the sound', () => {
   const exif = Buffer.from('{"sticker-pack-name":"Wakaru"}')
   const vp8 = Buffer.alloc(30)
   vp8.writeUInt16LE(0x01ff, 6)
@@ -172,13 +173,39 @@ test('a still sticker becomes a one-frame animation lasting as long as the sound
 
   const animated = animateSoundSticker(still, 4)
   const chunks = readChunks(animated)
-  assert.deepEqual(chunks.map((c) => c.type), ['VP8X', 'ANIM', 'ANMF', 'EXIF'])
+  assert.deepEqual(chunks.map((c) => c.type), ['VP8X', 'ANIM', 'ANMF', 'ANMF', 'EXIF'])
   assert.equal(chunks[0].data[0] & 0x02, 0x02, 'animation flag must be set')
   assert.equal(chunks[0].data[0] & 0x08, 0x08, 'EXIF flag must stay set')
   assert.equal(chunks[0].data.readUIntLE(4, 3) + 1, 512)
-  assert.equal(chunks[2].data.readUIntLE(12, 3), 4000, 'frame lasts the audio length')
-  assert.equal(chunks[3].data.toString(), exif.toString())
+  const durations = [chunks[2].data.readUIntLE(12, 3), chunks[3].data.readUIntLE(12, 3)]
+  assert.deepEqual(durations, [2000, 2000])
+  assert.equal(durations[0] + durations[1], 4000, 'frames last the audio length in total')
+  assert.deepEqual(chunks[2].data.subarray(16), chunks[3].data.subarray(16), 'hand-built frames keep the same image')
+  assert.equal(chunks[4].data.toString(), exif.toString())
   assert.equal(animateSoundSticker(animated, 4), animated, 'already animated is untouched')
+
+  const odd = readChunks(animateSoundSticker(still, 2.001))
+  assert.equal(odd.length, 5)
+  assert.equal(
+    odd[2].data.readUIntLE(12, 3) + odd[3].data.readUIntLE(12, 3),
+    2001,
+    'odd durations keep their exact total',
+  )
+})
+
+test('an oversized two-frame sticker falls back to one frame under 1 MB', () => {
+  const vp8 = Buffer.alloc(600_000)
+  vp8.writeUInt16LE(0x01ff, 6)
+  vp8.writeUInt16LE(0x01ff, 8)
+  const still = riffFile(
+    riffChunk('VP8X', Buffer.from([0, 0, 0, 0, 0xff, 0x01, 0, 0xff, 0x01, 0])),
+    riffChunk('VP8 ', vp8),
+  )
+  const animated = animateSoundSticker(still, 2)
+  const chunks = readChunks(animated)
+  assert.deepEqual(chunks.map((c) => c.type), ['VP8X', 'ANIM', 'ANMF'])
+  assert.equal(chunks[2].data.readUIntLE(12, 3), 2000)
+  assert.ok(animated.length <= 1_000_000)
 })
 
 test('audio sidecar signs each encrypted 64 KiB block', async () => {
@@ -206,4 +233,91 @@ test('audio sidecar signs each encrypted 64 KiB block', async () => {
   assert.deepEqual(sidecar.subarray(0, 10), first)
   assert.deepEqual(sidecar.subarray(10, 20), second)
   await assert.rejects(audioSidecar(audio, key, Buffer.alloc(32, 9)), /does not match/)
+})
+
+test('sendSoundSticker uploads and relays the iOS-compatible wire format', async () => {
+  assert.equal(ensureSoundStickerEncoding(), true)
+
+  const exif = Buffer.from(JSON.stringify({
+    'sticker-pack-id': 'fixture',
+    'sticker-pack-name': 'Wakaru',
+    'sticker-pack-publisher': '',
+    emojis: ['🔊'],
+  }))
+  const vp8 = Buffer.alloc(30)
+  vp8.writeUInt16LE(0x01ff, 6)
+  vp8.writeUInt16LE(0x01ff, 8)
+  const still = riffFile(
+    riffChunk('VP8X', Buffer.from([0x08, 0, 0, 0, 0xff, 0x01, 0, 0xff, 0x01, 0])),
+    riffChunk('VP8 ', vp8),
+    riffChunk('EXIF', exif),
+  )
+  const audio = Buffer.alloc(70_000, 9)
+  const expectedSticker = animateSoundSticker(still, 2)
+
+  const uploads: Array<{ mediaType: string; encrypted: Buffer }> = []
+  let relayed: proto.IMessage | undefined
+  const sock = {
+    user: { id: '628111@s.whatsapp.net' },
+    waUploadToServer: async (file: string, opts: { mediaType: string }) => {
+      uploads.push({ mediaType: opts.mediaType, encrypted: await readFile(file) })
+      return { mediaUrl: `https://mmg.whatsapp.net/${opts.mediaType}`, directPath: `/v/${opts.mediaType}` }
+    },
+    relayMessage: async (_jid: string, message: proto.IMessage) => {
+      relayed = message
+      return 'msg-id'
+    },
+  } as never
+
+  await sendSoundSticker(sock, '123@s.whatsapp.net', { sticker: still, audio, seconds: 2 })
+
+  assert.deepEqual(uploads.map((u) => u.mediaType), ['sticker', 'audio'])
+  assert.ok(relayed)
+  const wire = encode(relayed!)
+  const top = parse(wire)
+  assert.deepEqual(top.map((f) => f.field), [134], 'must be only a sound-sticker wrapper')
+  const wrapper = parse(top[0].data!)
+  assert.deepEqual(wrapper.map((f) => f.field), [1])
+  const nested = parse(wrapper[0].data!)
+  assert.deepEqual(nested.map((f) => f.field), [26])
+  const stickerFields = parse(nested[0].data!)
+  assert.equal(stickerFields.find((f) => f.field === 24)?.value, 0)
+  const audioField = stickerFields.find((f) => f.field === 26)
+  assert.ok(audioField?.data)
+
+  const sticker = proto.Message.StickerMessage.decode(nested[0].data!)
+  assert.equal(sticker.mimetype, 'image/webp')
+  assert.equal(sticker.isAnimated, true)
+  assert.equal(sticker.width, 512)
+  assert.equal(sticker.height, 512)
+  assert.equal(Number(sticker.fileLength), expectedSticker.length)
+
+  const audioWire = audioField!.data!
+  const audioFields = parse(audioWire)
+  assert.equal(audioFields.some((f) => f.field === 6), false, 'ptt must be omitted')
+  assert.equal(audioFields.some((f) => f.field === 19), false, 'waveform must be omitted')
+  const audioMsg = proto.Message.AudioMessage.decode(audioWire)
+  assert.equal(audioMsg.mimetype, 'audio/ogg; codecs=opus')
+  assert.equal(Number(audioMsg.seconds), 2)
+  assert.equal(Number(audioMsg.fileLength), audio.length)
+  assert.equal(Object.hasOwn(audioMsg, 'ptt'), false)
+  assert.ok(audioMsg.streamingSidecar)
+  const expectedSidecar = await audioSidecar(audio, audioMsg.mediaKey!, audioMsg.fileEncSha256!)
+  assert.equal(audioMsg.streamingSidecar.length, 20, '70 KB -> two 64 KiB blocks')
+  assert.deepEqual(audioMsg.streamingSidecar, expectedSidecar)
+
+  const decrypt = async (encrypted: Buffer, mediaKey: Uint8Array, mediaType: 'sticker' | 'audio') => {
+    const { iv, cipherKey } = await getMediaKeys(Buffer.from(mediaKey), mediaType)
+    const decipher = createDecipheriv('aes-256-cbc', cipherKey!, iv!)
+    return Buffer.concat([decipher.update(encrypted.subarray(0, -10)), decipher.final()])
+  }
+  const decryptedSticker = await decrypt(uploads[0].encrypted, sticker.mediaKey!, 'sticker')
+  assert.deepEqual(decryptedSticker, expectedSticker)
+  const chunks = readChunks(decryptedSticker)
+  assert.equal(chunks.filter((c) => c.type === 'ANMF').length, 2)
+  assert.equal(chunks.find((c) => c.type === 'EXIF')?.data.toString(), exif.toString())
+  assert.equal(decryptedSticker.includes(Buffer.from('sound-sha256')), false)
+
+  const decryptedAudio = await decrypt(uploads[1].encrypted, audioMsg.mediaKey!, 'audio')
+  assert.deepEqual(decryptedAudio, audio)
 })
