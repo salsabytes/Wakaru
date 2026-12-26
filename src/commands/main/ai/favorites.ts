@@ -130,17 +130,16 @@ export async function runFavoriteAction(
       if (!all.length) return { text: '[favorite] belum ada stiker favorit yang disimpan', sent: false, failed: false }
       if (SEND_ALL.test(query)) {
         const targets = all.slice(-MAX_SEND_ALL)
-        let count = 0
+        const stickers: Buffer[] = []
         for (const item of targets) {
           const got = await readFavoriteSticker(item.id)
           if (!got) continue
-          await ctx.sendSticker(got.data)
-          count++
+          stickers.push(got.data)
         }
-        if (!count) return { text: '[favorite] gagal mengirim stiker favorit', sent: false, failed: true }
-        const skipped = all.length - count
+        if (!stickers.length) return { text: '[favorite] gagal mengirim stiker favorit', sent: false, failed: true }
+        const skipped = all.length - stickers.length
         const note = skipped > 0 ? ` (${skipped} lainnya tidak dikirim karena batas ${MAX_SEND_ALL} sekali kirim)` : ''
-        return { text: `[favorite] terkirim: ${count} stiker${note}`, sent: true, failed: false, keepReply: true }
+        return { text: `[favorite] terkirim: ${stickers.length} stiker${note}`, sent: true, failed: false, keepReply: true, stickers }
       }
       const got = await readFavoriteSticker(query)
       if (!got) {
@@ -150,8 +149,7 @@ export async function runFavoriteAction(
           failed: false,
         }
       }
-      await ctx.sendSticker(got.data)
-      return { text: `[favorite] terkirim: "${got.sticker.name}"`, sent: true, failed: false, keepReply: true }
+      return { text: `[favorite] terkirim: "${got.sticker.name}"`, sent: true, failed: false, keepReply: true, stickers: [got.data] }
     }
 
     const download = mediaDownload(ctx, stickerMedia)
@@ -271,17 +269,26 @@ export async function runFavoriteActions(
   actions: FavoriteAction[],
   ctx: CommandContext,
   stickerMedia?: ToolMedia,
-): Promise<{ results: string[]; sent: boolean; failed: boolean; keepReply: boolean }> {
+): Promise<{ results: string[]; sent: boolean; failed: boolean; keepReply: boolean; stickers: Buffer[] }> {
   const results: string[] = []
+  const stickers: Buffer[] = []
   let sent = false
   let failed = false
   let keepReply = false
   for (const action of actions) {
     const out = await runFavoriteAction(action, ctx, stickerMedia)
     results.push(out.text)
+    if (out.stickers?.length) stickers.push(...out.stickers)
     sent ||= out.sent
     failed ||= out.failed
     keepReply ||= !!out.keepReply
   }
-  return { results, sent, failed, keepReply }
+  return { results, sent, failed, keepReply, stickers }
+}
+
+export const sendFavoriteStickers = async (ctx: CommandContext, stickers: Buffer[]): Promise<void> => {
+  for (let i = 0; i < stickers.length; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 900))
+    await ctx.sendSticker(stickers[i]!)
+  }
 }

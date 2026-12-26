@@ -156,6 +156,7 @@ interface ExchangeResult {
   toolsRun: number
   images?: AiImage[]
   stickerSent?: boolean
+  stickers?: Buffer[]
 }
 
 const DENIES_TOOL_ACCESS =
@@ -482,11 +483,11 @@ const runExchange = async (
           if (favOut.sent && favOut.keepReply && !favOut.failed) {
             const visible = stripRunMarkers(reply)
             await done()
-            return { text: visible || null, toolsRun, images, stickerSent: true }
+            return { text: visible || null, toolsRun, images, stickerSent: favOut.stickers.length > 0, stickers: favOut.stickers }
           }
           if (favOut.sent && !favOut.failed) {
             await done()
-            return { text: null, toolsRun, images, stickerSent: true }
+            return { text: null, toolsRun, images, stickerSent: favOut.stickers.length > 0, stickers: favOut.stickers }
           }
           msgs.push({ role: 'assistant', content: reply })
           const resultPrompt = AI_FREE
@@ -771,6 +772,7 @@ const runExchange = async (
     let sent = false
     let failed = false
     let keepReply = false
+    const stickers: Buffer[] = []
     for (const r of runs) {
       const out = await runTool(r, ctx)
       results.push(out.text)
@@ -781,6 +783,7 @@ const runExchange = async (
     if (favs.length) {
       const favOut = await runFavoriteActions(favs, ctx, opts?.stickerMedia)
       results.push(...favOut.results)
+      if (favOut.stickers.length) stickers.push(...favOut.stickers)
       sent ||= favOut.sent
       failed ||= favOut.failed
       keepReply ||= favOut.keepReply
@@ -788,9 +791,9 @@ const runExchange = async (
     if (sent && keepReply && !failed) {
       const visible = stripRunMarkers(clean)
       await done()
-      return { text: visible || null, toolsRun, images, stickerSent: true }
+      return { text: visible || null, toolsRun, images, stickerSent: stickers.length > 0, stickers }
     }
-    if (sent && !failed) { await done(); return { text: null, toolsRun, images } }
+    if (sent && !failed) { await done(); return { text: null, toolsRun, images, stickerSent: stickers.length > 0, stickers } }
     msgs.push({ role: 'assistant', content: reply })
     const resultPrompt = AI_FREE
       ? `tool results:\n${results.join('\n')}\nReply to the user naturally.`
@@ -1021,6 +1024,7 @@ export default {
     let toolsRun = 0
     let images: AiImage[] | undefined
     let stickerSent = false
+    const pendingStickers: Buffer[] = []
     const repo: RepoSession | undefined = repoEnabled ? {} : undefined
     // Carry real tool results across messages so follow-ups resume.
     // Without this, every new message starts from zero and re-reads the same files.
@@ -1069,6 +1073,7 @@ export default {
         toolsRun = ex.toolsRun
         images = ex.images
         stickerSent = !!ex.stickerSent
+        if (ex.stickers?.length) pendingStickers.push(...ex.stickers)
       } catch (err) {
         finalText = `[error] ${(err as Error).message}`
       } finally {
@@ -1140,7 +1145,10 @@ export default {
           { query, reply: finalText, mood: parsedMood.mood ?? getAiMood(histKey) ?? undefined, key: histKey },
           ctx,
         )
-        if (auto?.sent && !auto.failed) stickerSent = true
+        if (auto?.sent && !auto.failed) {
+          stickerSent = true
+          if (auto.stickers?.length) pendingStickers.push(...auto.stickers)
+        }
       } catch (err) {
         logger.warn('auto favorite sticker failed:', (err as Error)?.message ?? err)
       }
@@ -1261,6 +1269,17 @@ export default {
       }
     }
 
+    const flushStickers = async (): Promise<void> => {
+      if (!pendingStickers.length) return
+      // small pause so it feels like "picked a sticker" after the text
+      await new Promise((r) => setTimeout(r, 700))
+      for (let i = 0; i < pendingStickers.length; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 900))
+        try { await ctx.sendSticker(pendingStickers[i]!) } catch (err) { logger.warn('favorite sticker send failed:', (err as Error)?.message ?? err) }
+      }
+      pendingStickers.length = 0
+    }
+
     const sendBody = async (text: string) => {
       // Parse raw text so fenced code/HTML stays intact (waText would mangle it).
       const parts = parseRich(text)
@@ -1268,14 +1287,17 @@ export default {
         try {
           await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' })
           await sendHtmlDocs(parts)
+          await flushStickers()
           return
         } catch {
           await ctx.reply(waText(richToText(parts)))
           await sendHtmlDocs(parts)
+          await flushStickers()
           return
         }
       }
       await ctx.reply(waText(text))
+      await flushStickers()
     }
 
     if (searchMode && limitedImages.length) {
@@ -1406,14 +1428,17 @@ export default {
       try {
         await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' })
         await sendHtmlDocs(parts)
+        await flushStickers()
         return
       } catch (err) {
         logger.warn('ai rich send failed, plain fallback:', err)
         await ctx.reply(waText(richToText(parts)))
         await sendHtmlDocs(parts)
+        await flushStickers()
         return
       }
     }
     await ctx.reply(waText(raw))
+    await flushStickers()
   },
 }

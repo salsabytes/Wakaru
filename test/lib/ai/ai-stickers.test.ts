@@ -172,8 +172,7 @@ test('AI favorite actions execute hidden markers for save, list, send and remove
   assert.equal(send.sent, true)
   assert.equal(send.keepReply, true)
   assert.match(send.text, /terkirim: "malu"/)
-  assert.equal(sendCtx.sent.length, 1)
-  assert.ok(sendCtx.sent[0]!.equals(webp(3)))
+  assert.deepEqual(send.stickers, [webp(3)])
 
   const del = await favorites.runFavoriteAction({ action: 'remove', args: 'malu' }, fakeCtx(''))
   assert.match(del.text, /dihapus: "malu"/)
@@ -206,8 +205,7 @@ test('AI can save from pending media and send a reaction sticker while keeping r
   assert.equal(send.failed, false)
   assert.equal(send.sent, true)
   assert.equal(send.keepReply, true)
-  assert.equal(sendCtx.sent.length, 1)
-  assert.ok(sendCtx.sent[0]!.equals(pending))
+  assert.deepEqual(send.stickers, [pending])
 
   assert.equal(
     tools.stripRunMarkers('ih takut banget 😭\n@fav send takut\n<!--mood:{"label":"takut","level":3,"reason":"dia cerita horor"}-->'),

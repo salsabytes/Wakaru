@@ -35,7 +35,8 @@ export const stripRunMarkers = (text: string): string =>
 // `sent` = the command already posted something visible in the chat, so an extra AI
 // summary would duplicate it; `failed` = nothing was shown, so the AI should explain.
 // `keepReply` = still send the AI's short text alongside the action (reaction sticker).
-export type ToolResult = { text: string; sent: boolean; failed: boolean; keepReply?: boolean }
+// `stickers` = sticker buffers to send after the text reply (so text comes first).
+export type ToolResult = { text: string; sent: boolean; failed: boolean; keepReply?: boolean; stickers?: Buffer[] }
 
 const failed = (text: string): ToolResult => ({ text, sent: false, failed: true })
 
