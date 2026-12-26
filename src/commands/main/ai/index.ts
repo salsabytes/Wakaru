@@ -19,7 +19,7 @@ import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, get
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
 import { parseRuns, runTool, stripRunMarkers } from './tools.ts'
-import { maybeAutoFavoriteSticker, parseFavoriteActions, runFavoriteActions, type ToolMedia } from './favorites.ts'
+import { markAutoStickerSent, maybeAutoFavoriteSticker, parseFavoriteActions, runFavoriteActions, type ToolMedia } from './favorites.ts'
 import { autoChecks, checkLabel, extractChecks, runChecks } from './checks.ts'
 
 const MAX_ROUNDS = AI_FREE ? 6 : 4
@@ -1137,7 +1137,7 @@ export default {
     if (!stickerSent && finalText.trim() && !finalText.startsWith('?') && !finalText.startsWith('[error]')) {
       try {
         const auto = await maybeAutoFavoriteSticker(
-          { query, reply: finalText, mood: parsedMood.mood ?? getAiMood(histKey) ?? undefined },
+          { query, reply: finalText, mood: parsedMood.mood ?? getAiMood(histKey) ?? undefined, key: histKey },
           ctx,
         )
         if (auto?.sent && !auto.failed) stickerSent = true
@@ -1153,10 +1153,12 @@ export default {
       scheduleMemoryRefresh(histKey, getAiHistory(histKey), (m) => askLLM(m))
     } else if (stickerSent) {
       if (pendingFiles.length) clearPendingAiFiles(histKey)
+      markAutoStickerSent(histKey)
       return
     } else {
       finalText = await tx('aiEmpty')
     }
+    if (stickerSent) markAutoStickerSent(histKey)
 
     // Render image results.
     // Two modes below: explicit image search, or illustrations inside a normal answer.

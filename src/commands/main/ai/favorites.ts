@@ -34,6 +34,23 @@ const ASK_SAVE = /\b(?:simpan|save|tambah|add|favorit(?:kan)?|jadikan|jadiin)\b[
 const ASK_LIST = /\b(?:list|daftar|lihat|apa\s+aja|koleksi)\b[\s\S]{0,40}\b(?:stiker|sticker)\b|\b(?:stiker|sticker)\b[\s\S]{0,30}\b(?:apa\s+aja|mana\s+aja)\b/i
 const EXPLICIT_REACT = /^(?:😂|😭|😡|😤|😳|🥺|😍|🥰|😱|😴|🤔|😐|😎|👍|👎|🔥|💀|🙏|❤️|💔|😅|😆|🤣|🙂|🙃|😌|😔|😢|😮|🤯|😩|😑|😤)+$/u
 
+const AUTO_STICKER_COOLDOWN_MS = 4 * 60 * 1000
+const lastAutoStickerAt = new Map<string, number>()
+
+const canAutoMoodSticker = (key: string, now = Date.now()): boolean => {
+  const last = lastAutoStickerAt.get(key) ?? 0
+  return now - last >= AUTO_STICKER_COOLDOWN_MS
+}
+
+export const markAutoStickerSent = (key: string, now = Date.now()): void => {
+  lastAutoStickerAt.set(key, now)
+  if (lastAutoStickerAt.size > 2000) {
+    for (const [k, at] of lastAutoStickerAt) {
+      if (now - at > AUTO_STICKER_COOLDOWN_MS * 2) lastAutoStickerAt.delete(k)
+    }
+  }
+}
+
 const FAV_MARKER = /@fav[ \t]+([a-z]+)(?:[ \t]+([^\n]*))?/gi
 
 // Hidden AI markers, e.g. `@fav save sedih | sedih, sad | muka nangis` or `@fav send sad`.
@@ -174,6 +191,7 @@ export interface AutoFavoriteInput {
   reply: string
   mood?: { label?: string; reason?: string }
   canSendAll?: boolean
+  key?: string
 }
 
 const moodWords = (mood?: { label?: string; reason?: string }): string[] => {
@@ -227,12 +245,26 @@ export async function maybeAutoFavoriteSticker(
     if (last) picked = await readFavoriteSticker(last.id)
   }
 
-  // Only auto-send as a fallback when the user explicitly asked for a sticker.
-  // Mood-based proactive stickers should come from the model's @fav marker, not
-  // a forced fallback on every reply.
-  if (!picked || !explicit) return undefined
+  if (!picked) return undefined
 
-  return await runFavoriteAction({ action: 'send', args: picked.sticker.name }, ctx)
+  if (explicit) {
+    const out = await runFavoriteAction({ action: 'send', args: picked.sticker.name }, ctx)
+    if (out.sent && input.key) markAutoStickerSent(input.key)
+    return out
+  }
+
+  // Mood-based fallback, but rate-limited so it feels occasional, not spammy.
+  const key = input.key ?? `${ctx.chat}:${ctx.sender}`
+  const moodLabel = String(input.mood?.label ?? '').trim()
+  const moodReason = String(input.mood?.reason ?? '').trim()
+  const expressive = mood.length > 0 && (!!moodLabel || !!moodReason)
+  if (!expressive) return undefined
+  if (reply.length > 420 || /```|<!doctype\s+html|https?:\/\//i.test(reply)) return undefined
+  if (!canAutoMoodSticker(key)) return undefined
+
+  const out = await runFavoriteAction({ action: 'send', args: picked.sticker.name }, ctx)
+  if (out.sent) markAutoStickerSent(key)
+  return out
 }
 
 export async function runFavoriteActions(

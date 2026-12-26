@@ -235,16 +235,27 @@ test('AI auto-sends a matching favorite sticker when user asks but model forgets
   assert.deepEqual(ctx.replies, ['hehe, malu-malu gemes nihh 💗'])
 })
 
-test('AI does not auto-send mood sticker on normal replies without explicit ask/marker', async () => {
+test('AI can auto-send an occasional mood-matching sticker, but rate-limits it', async () => {
   const data = webp(108)
   await stickers.saveFavoriteSticker({ data, name: 'sedih auto e2e', tags: 'sedih, sad, nangis', description: 'nangis' })
   installProvider({
-    replies: ['iyaa aku juga sedih dengernya 😭\n<!--mood:{"label":"sedih","level":4,"reason":"teman cerita sedih"}-->'],
+    replies: [
+      'iyaa aku juga sedih dengernya 😭\n<!--mood:{"label":"sedih","level":4,"reason":"teman cerita sedih"}-->',
+      'peluk dulu yaa, semoga kamu lekas tenang 🫂\n<!--mood:{"label":"sedih","level":3,"reason":"masih nemenin teman sedih"}-->',
+    ],
   })
   const ctx = makeCtx('aku lagi sedih banget hari ini')
+  ctx.chat = '6281999999999@s.whatsapp.net'
+  ctx.sender = '6281999999999@s.whatsapp.net'
 
   await ai.run(ctx)
+  const first = ctx.sent.length
 
-  assert.equal(ctx.sent.length, 0)
-  assert.deepEqual(ctx.replies, ['iyaa aku juga sedih dengernya 😭'])
+  ctx.text = 'masih kepikiran terus'
+  ctx.args = ctx.text.split(/\s+/)
+  await ai.run(ctx)
+
+  assert.equal(first, 1)
+  assert.equal(ctx.sent.length, 1)
+  assert.ok(ctx.sent[0]!.equals(data))
 })
