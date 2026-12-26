@@ -227,12 +227,10 @@ export async function maybeAutoFavoriteSticker(
     if (last) picked = await readFavoriteSticker(last.id)
   }
 
-  // For non-explicit requests, only auto-send when mood gives a clear match.
-  if (!picked) return undefined
-  if (!explicit && !mood.length) return undefined
-
-  // Don't tack a sticker onto long technical/code answers.
-  if (!explicit && (reply.length > 420 || /```|<!doctype\s+html|https?:\/\//i.test(reply))) return undefined
+  // Only auto-send as a fallback when the user explicitly asked for a sticker.
+  // Mood-based proactive stickers should come from the model's @fav marker, not
+  // a forced fallback on every reply.
+  if (!picked || !explicit) return undefined
 
   return await runFavoriteAction({ action: 'send', args: picked.sticker.name }, ctx)
 }

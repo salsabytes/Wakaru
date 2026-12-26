@@ -343,7 +343,8 @@ export function formatFavoriteStickersPrompt(list = favoriteStickers): string {
   }
   lines.push(
     '- You manage favorite stickers yourself (no command instructions to the user). Save when user asks to save/favorite a sticker or says "ini favorit": output hidden line @fav save <short lowercase name> | <comma tags> | <short description> (no backticks). Name from what it shows/feels; tags must include Indonesian+English mood plus visual keywords (e.g. sedih, sad, nangis, anime).',
-    '- Be interactive with stickers: when user asks to send/kirim a sticker, you MUST output hidden line @fav send <name-or-mood> (or @fav send all if they asked for all/semua) and also write a short natural reaction text. When your mood/reaction clearly matches a saved sticker, proactively add @fav send <name-or-mood> on its own line (max 1 per reply) with a short natural text. Pick by mood/name from the saved list; never invent unsaved stickers. Hidden marker: never mention it.',
+    '- When user asks to send/kirim a sticker, you MUST output hidden line @fav send <name-or-mood> (or @fav send all if they asked for all/semua) and also write a short natural reaction text. Pick by mood/name from the saved list; never invent unsaved stickers. Hidden marker: never mention it.',
+    '- Proactive sticker is optional and rare: only when it genuinely fits the moment/mood (not every reply). If you use it, add @fav send <name-or-mood> on its own line (max 1 per reply) with a short natural text. If no sticker fits, just reply normally.',
     '- Only list/remove when asked: @fav list or @fav remove <name>.',
   )
   return lines.join('\n')

@@ -235,7 +235,7 @@ test('AI auto-sends a matching favorite sticker when user asks but model forgets
   assert.deepEqual(ctx.replies, ['hehe, malu-malu gemes nihh 💗'])
 })
 
-test('AI auto-sends mood-matching sticker when model forgets marker', async () => {
+test('AI does not auto-send mood sticker on normal replies without explicit ask/marker', async () => {
   const data = webp(108)
   await stickers.saveFavoriteSticker({ data, name: 'sedih auto e2e', tags: 'sedih, sad, nangis', description: 'nangis' })
   installProvider({
@@ -245,7 +245,6 @@ test('AI auto-sends mood-matching sticker when model forgets marker', async () =
 
   await ai.run(ctx)
 
-  assert.equal(ctx.sent.length, 1)
-  assert.ok(ctx.sent[0]!.equals(data))
+  assert.equal(ctx.sent.length, 0)
   assert.deepEqual(ctx.replies, ['iyaa aku juga sedih dengernya 😭'])
 })
