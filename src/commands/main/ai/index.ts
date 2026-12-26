@@ -12,6 +12,7 @@ import { sendRichParts } from '../../../lib/wa/richmsg.ts'
 import { clearAiHistory, clearPendingAiFiles, getAiHistory, getAiMood, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, setAiMood, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
 import { extractMoodReply } from '../../../lib/ai/aiMood.ts'
 import { clearHandoff, handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
+import { buildMemoryContext, clearLongTermMemory, formatMemoryContext, scheduleMemoryPostProcess, storeMessage } from '../../../lib/ai/aiLongMemory.ts'
 import { clearPendingAiAsk, setPendingAiAsk } from '../../../lib/ai/aiAsk.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
 import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest, isImageRequest, isUrlResearchRequest, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
@@ -831,6 +832,10 @@ export default {
         }
       : undefined
 
+    // Save the incoming message for long-term memory (per user JID).
+    const memoryJid = ctx.sender
+    try { storeMessage(memoryJid, 'user', query) } catch (err) { logger.warn('memory: store incoming failed', (err as Error)?.message ?? err) }
+
     const memIntent = handleMemoryIntent(histKey, query)
     if (memIntent) {
       if (pendingFiles.length) clearPendingAiFiles(histKey)
@@ -842,7 +847,11 @@ export default {
         clearPendingAiAsk(ctx.chat, ctx.sender)
         return ctx.reply('Oke, konteks obrolan AI di chat ini aku reset ya. Mulai topik baru.')
       }
-      return ctx.reply(memIntent === 'forgot' ? 'Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.' : 'Oke, aku ingat itu ya.')
+      if (memIntent === 'forgot') {
+        try { clearLongTermMemory(memoryJid) } catch {}
+        return ctx.reply('Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.')
+      }
+      return ctx.reply('Oke, aku ingat itu ya.')
     }
 
     let quotedBlock = ''
@@ -1029,6 +1038,9 @@ export default {
     // Carry real tool results across messages so follow-ups resume.
     // Without this, every new message starts from zero and re-reads the same files.
     const toolLog: string[] = []
+    // Pull compact memory context (summary/facts/relevant past).
+    const memoryContext = buildMemoryContext(memoryJid, query)
+    const longTermMemory = formatMemoryContext(memoryContext)
     const mergeWorklog = (prev: string[] | undefined, add: string[]): string[] => {
       const seen = new Map<string, string>()
       for (const e of [...(prev ?? []), ...add]) seen.set(e.split('\n')[0] ?? e, e)
@@ -1050,7 +1062,7 @@ export default {
     try {
       const recentLimit = asksChatRecap ? Math.max(25, recapCount ?? 25) : (decision.intent === 'bot_action' || decision.intent === 'chat' ? 12 : 25)
       const includeMembers = !asksChatRecap
-      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers, sinceMs: recapSinceMs })
+      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers, sinceMs: recapSinceMs, longTermMemory })
       if (system.content.length > 8000) logger.warn('ai: system prompt long', system.content.length, 'descAt', system.content.indexOf('group description'), 'contextAt', system.content.indexOf('CONTEXT:'))
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
@@ -1159,6 +1171,13 @@ export default {
       if (pendingFiles.length) clearPendingAiFiles(histKey)
       if (dropped.length) scheduleDropSummary(histKey, dropped, (m) => askLLM(m))
       scheduleMemoryRefresh(histKey, getAiHistory(histKey), (m) => askLLM(m))
+      try {
+        storeMessage(memoryJid, 'assistant', finalText)
+        // Background only: extract facts / roll summary.
+        scheduleMemoryPostProcess(memoryJid, (m) => askLLM(m))
+      } catch (err) {
+        logger.warn('long memory schedule failed:', (err as Error)?.message ?? err)
+      }
     } else if (stickerSent) {
       if (pendingFiles.length) clearPendingAiFiles(histKey)
       markAutoStickerSent(histKey)

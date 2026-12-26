@@ -174,6 +174,7 @@ export interface AgentSystemOpts {
   recentLimit?: number
   includeMembers?: boolean
   sinceMs?: number
+  longTermMemory?: string
 }
 
 export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpts): Promise<ChatMsg> {
@@ -238,6 +239,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
         ].join('\n')
       : 'Repo tools for this Wakaru workspace are NOT active for this request. Never claim you accessed or changed files/terminal. You can still chat, build standalone content, research (if tools available), or use @run bot commands.'
 
+  const longTerm = String(opts.longTermMemory || '').trim() // prebuilt long-term memory block
   const handoff = [memory, task ? `active_task:\n${task}` : ''].filter(Boolean).join('\n\n')
   const parts: string[] = [
     voice,
@@ -268,6 +270,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     commandList || '(none)',
     ownerLine,
     ...(grounding ? ['', 'GROUNDING:', grounding] : []),
+    ...(longTerm ? ['', longTerm] : []),
     ...(handoff ? ['', 'HANDOFF (older compacted notes; fresh CONTEXT above is authoritative and overrides stale claims):', handoff] : []),
   ]
 
