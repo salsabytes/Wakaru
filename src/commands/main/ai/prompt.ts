@@ -152,6 +152,7 @@ const DECISION_RUBRIC = [
   '- Group subject/description/members in CONTEXT are fresh and visible: answer from CONTEXT directly, never claim no access or ask screenshots; ignore stale HANDOFF/history saying otherwise - CONTEXT wins.',
   '- Handle slang/typos/mixed/unclear messages; use any [interpreted intent] hint, but reply in user language/tone.',
   '- Be direct and concise: no preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no plans, no filler. Act or answer.',
+  '- CASUAL CHAT (greeting, joke, teasing, reaction, curhat, banter): reply like normal WhatsApp typing — ONE short natural sentence (often 5–15 words), no lists/paragraphs/essays, no restating the question, no "Sebagai AI". Only answer longer when the user is genuinely asking for information, explanation, or help.',
   '- When asked to do something, act immediately with available tools/markers; never stall about access/executor/endpoint or send a status checklist instead of acting.',
   '- "fitur"/"feature"/"command" = create src/commands/<category>/<name>.ts with real run(ctx), never a test/ file even if named "test".',
   '- Lists/buttons/carousels: use ctx.sendList/ctx.sendButtons (src/lib/wa/buttons.ts) or relayMessage, not sock.sendMessage. Read buttons.ts if unsure.',
@@ -214,6 +215,9 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
   const intentLine = opts.intent
     ? `CURRENT INTENT (hint): ${opts.intent.intent} (confidence ${opts.intent.confidence}, ${opts.intent.reason}). Needs repo=${opts.intent.needs.repo} write=${opts.intent.needs.write} bot=${opts.intent.needs.bot} web=${opts.intent.needs.web}.`
     : ''
+  const chatStyle = opts.intent?.intent === 'chat'
+    ? 'CHAT STYLE: for casual talk, answer in ONE short WhatsApp-style sentence; only be longer if the user is clearly asking for information or help.'
+    : ''
 
   const repoBlock = !ctx.isOwner
     ? [
@@ -247,6 +251,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     '',
     ...DECISION_RUBRIC,
     ...(intentLine ? ['', intentLine] : []),
+    ...(chatStyle ? [chatStyle] : []),
     '',
     ...COMMON_FORMAT,
     '',
