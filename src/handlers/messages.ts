@@ -6,6 +6,7 @@ import { serializeMessage, type SerializedMessage } from '../lib/wa/serialize.ts
 import { makeSender, type Sender } from '../lib/wa/sender.ts'
 import { withSlot, cooldownLeft } from '../lib/queue.ts'
 import { logger } from '../lib/logger.ts'
+import { markUserProactiveActivity } from '../lib/ai/aiProactive.ts'
 import { tx } from '../lib/lang.ts'
 import { OWNERS, botBare, botMode, botNames, isOwner, modeAllows, modeAllowsImplicit, botPrefixes, prefixBody, usedPrefix } from '../lib/config.ts'
 import { aiHasHistory } from '../lib/ai/aiHistory.ts'
@@ -332,6 +333,11 @@ async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string
   const text = m.text
   const send = makeSender(() => waka, jid, msg)
 
+  // User replied in DM: clear proactive "unreplied" state.
+  if (!m.fromMe && sender && !jid.endsWith('@g.us')) {
+    markUserProactiveActivity(sender)
+  }
+
   // Mode gates everyone the bot must not serve — DMs included. A DM is still a
   // stranger talking to the bot, so in self/private nothing downstream (AI
   // fallback, autodl, commands) may run for them.
@@ -452,7 +458,7 @@ async function maybeRunCommand(msg: WAMessage, m: SerializedMessage, jid: string
     sendVideo: send.video,
     sendGif: send.gif,
     sendAudio: send.audio,
-    sendDocument: send.document,
+      sendDocument: send.document,
     sendButtons: (buttons, text, footer) => send.buttons(buttons, text, footer),
     sendList: (o) => send.list(o),
     sendLegacyList: (o) => send.legacyList(o),

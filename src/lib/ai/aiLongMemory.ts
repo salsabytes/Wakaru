@@ -116,6 +116,19 @@ function migrate(d: DatabaseSync): void {
       last_interaction_at INTEGER,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS user_proactive_state (
+      jid TEXT PRIMARY KEY,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      last_user_msg_at INTEGER,
+      last_bot_proactive_at INTEGER,
+      unreplied_proactive_count INTEGER NOT NULL DEFAULT 0,
+      cooldown_until INTEGER,
+      proactive_count_day INTEGER NOT NULL DEFAULT 0,
+      proactive_day_key TEXT,
+      facts_json TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL
+    );
   `)
 
   // FTS5 index for old-message recall. rowid = chat_messages.id.

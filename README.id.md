@@ -95,7 +95,6 @@ Kirim **`.menu`** di WhatsApp untuk daftar command terbaru.
 | Downloader | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.pixiv`, `.cosplay`, `.soundcloud`, `.spotify`, `.twitter` |
 | Grup | `.kick`, `.promote`, `.demote`, `.add`, `.hidetag`, `.antilink`, `.antidelete`, `.welcome`, `.goodbye` |
 | Game | `.family100` |
-| Owner | `.mode`, `.prefix`, `.limit`, `.update`, `.eval`, `.aistatus` |
 
 ## Catatan AI
 

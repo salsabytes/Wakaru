@@ -95,7 +95,6 @@ Send **`.menu`** in WhatsApp for the live, up-to-date list.
 | Downloaders | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.pixiv`, `.cosplay`, `.soundcloud`, `.spotify`, `.twitter` |
 | Group | `.kick`, `.promote`, `.demote`, `.add`, `.hidetag`, `.antilink`, `.antidelete`, `.welcome`, `.goodbye` |
 | Games | `.family100` |
-| Owner | `.mode`, `.prefix`, `.limit`, `.update`, `.eval`, `.aistatus` |
 
 ## AI Notes
 

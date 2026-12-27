@@ -131,6 +131,10 @@ export const makeSender = (sock: WASocket | (() => WASocket), chat: string, quot
       const mp4 = buffer.subarray(4, 8).toString() === 'ftyp'
       await send({ audio: buffer, mimetype: mp4 ? 'audio/mp4' : 'audio/mpeg' })
     },
+    // Voice note (PTT). Expects Opus/OGG when possible.
+    ptt: async (buffer: Buffer, mimetype = 'audio/ogg; codecs=opus') => {
+      await send({ audio: buffer, mimetype, ptt: true })
+    },
     buttons: async (buttons: Button[], text: string, footer?: string) => { await sendButtons(typeof sock === 'function' ? sock() : sock, chat, { text, footer, buttons }) },
     list: async (o: ListContent) => { await sendList(typeof sock === 'function' ? sock() : sock, chat, o) },
     legacyList: async (o: LegacyListContent) => { await sendLegacyList(typeof sock === 'function' ? sock() : sock, chat, o) },

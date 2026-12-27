@@ -8,6 +8,7 @@ import { handleGroupParticipantsUpdate } from './handlers/welcome.ts'
 import { logger } from './lib/logger.ts'
 import { checkForUpdate } from './lib/updater.ts'
 import { completeReminder, getDueReminders, rescheduleReminder } from './lib/reminders.ts'
+import { startProactiveLoop } from './lib/ai/aiProactive.ts'
 import pkg from '../package.json' with { type: 'json' }
 
 // libsignal logs its session lifecycle to console.info/warn on every media send —
@@ -118,6 +119,7 @@ connectToWhatsApp(
 )
   .then(() => {
     startReminderLoop()
+    startProactiveLoop(getSock)
     checkForUpdate()
   })
   .catch((err) => {
