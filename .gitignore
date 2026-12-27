@@ -1,6 +1,8 @@
 node_modules/
 sessions/
-data/
+data/*
+!data/favorite-stickers/
+!data/favorite-stickers/**
 logs/
 .backup/
 *.log
