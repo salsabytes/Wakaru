@@ -70,11 +70,12 @@ const callSignal = (timeout: number, signal?: AbortSignal): AbortSignal =>
 
 const cleanMessages = (messages: ChatMsg[]): FlatMsg[] =>
   messages
-    .filter((m) => m.content?.trim() || m.files?.length)
+    .filter((m) => String(m.content ?? '').trim() || m.files?.length)
     .map((m) => ({
       role: m.role === 'system' ? 'system' : m.role === 'assistant' ? 'assistant' : 'user',
-      content: (m.content || '').trim() || (m.files?.length ? 'Tolong analisis file ini.' : ''),
+      content: String(m.content ?? '').trim() || (m.files?.length ? 'Tolong analisis file ini.' : ''),
     }))
+    .filter((m) => m.content.trim().length > 0)
 
 const toWakafyFiles = (files: AiFileInput[]): any[] =>
   files.map((f) => {

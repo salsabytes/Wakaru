@@ -48,6 +48,12 @@ const FACT_MAX_CHARS = 180
 
 let db: DatabaseSync | null = null
 
+// For tests/cleanup (Windows can't delete open SQLite files).
+export function closeMemoryDb(): void {
+  try { db?.close() } catch {}
+  db = null
+}
+
 function getDb(): DatabaseSync {
   if (db) return db
   if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true })

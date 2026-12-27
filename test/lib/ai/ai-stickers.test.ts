@@ -127,8 +127,11 @@ test('favorite stickers match Indonesian/English mood tags and persist metadata'
     uses: 0,
   }))
   const compactPrompt = stickers.formatFavoriteStickersPrompt(many)
-  assert.match(compactPrompt, /showing 12/)
-  assert.ok(compactPrompt.length < 3000, `prompt too long: ${compactPrompt.length}`)
+  assert.match(compactPrompt, /saved \(30\)/)
+  assert.match(compactPrompt, /stiker-0/)
+  assert.match(compactPrompt, /stiker-29/)
+  assert.doesNotMatch(compactPrompt, /showing 12/)
+  assert.ok(compactPrompt.length < 7000, `prompt too long: ${compactPrompt.length}`)
 
   const raw = JSON.parse(await readFile(join(dir, stickers.FAVORITE_STICKERS_FILE), 'utf8'))
   assert.equal(raw.length, 2)

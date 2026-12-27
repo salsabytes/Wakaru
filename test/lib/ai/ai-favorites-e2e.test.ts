@@ -11,6 +11,7 @@ const llm = await import('../../../src/lib/ai/llm.ts')
 const ai = (await import('../../../src/commands/main/ai/index.ts')).default
 const aiHistory = await import('../../../src/lib/ai/aiHistory.ts')
 const disk = await import('../../../src/lib/disk.ts')
+const longMemory = await import('../../../src/lib/ai/aiLongMemory.ts')
 
 const webp = (n: number): Buffer => {
   const body = Buffer.from(`e2e-${n}`)
@@ -113,6 +114,7 @@ after(async () => {
   llm.setLLMProvider(undefined)
   disk.flushAll()
   await disk.whenIdle()
+  longMemory.closeMemoryDb()
   await rm(dir, { recursive: true, force: true })
   delete process.env.WAKARU_DATA_DIR
 })

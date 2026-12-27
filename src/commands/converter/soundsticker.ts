@@ -5,9 +5,9 @@
 import { startSoundSticker } from '../../lib/soundStickerFlow.ts'
 
 export default {
-  name: 'soundsticker',
+  name: 'stickeraudio',
   desc: 'sticker with sound — send/reply a photo or video, then answer with the sound',
-  aliases: ['as', 'ss'],
+  aliases: ['ss', 'as', 'soundsticker'],
   cooldown: 10,
   run: startSoundSticker,
 } satisfies Command

@@ -328,17 +328,18 @@ export function formatFavoriteStickersPrompt(list = favoriteStickers): string {
   if (!list.length) {
     lines.push('- saved: (none yet)')
   } else {
+    // Show saved stickers (cap for prompt size) so they aren't invisible to the model.
     const ordered = [...list].sort((a, b) =>
       (b.usedAt ?? b.addedAt) - (a.usedAt ?? a.addedAt) || b.addedAt - a.addedAt,
     )
-    const shown = ordered.slice(0, 12)
+    const shown = ordered.slice(0, 60)
     lines.push(`- saved (${list.length}${list.length > shown.length ? `, showing ${shown.length}` : ''}):`)
     for (const s of shown) {
       const tags = s.tags.length
-        ? ` [${s.tags.slice(0, 4).join(', ')}${s.tags.length > 4 ? `, +${s.tags.length - 4}` : ''}]`
+        ? ` [${s.tags.slice(0, 6).join(', ')}${s.tags.length > 6 ? `, +${s.tags.length - 6}` : ''}]`
         : ''
-      const desc = s.description ? ` - ${clean(s.description, 60)}` : ''
-      lines.push(clean(`  • ${s.name}${tags}${desc}`, 140))
+      const desc = s.description ? ` - ${clean(s.description, 50)}` : ''
+      lines.push(clean(`  • ${s.name}${tags}${desc}`, 160))
     }
   }
   lines.push(
