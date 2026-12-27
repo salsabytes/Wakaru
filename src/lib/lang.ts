@@ -164,6 +164,8 @@ const STRINGS: Record<string, Record<string, string>> = {
     wikiUsage: 'kasih katanya dong — mis. {prefix}wiki soekarno 📖',
     wikiNotFound: 'nggak nemu artikel buat "{query}" 😢 coba kata kunci lain',
     wikiFailed: 'wiki gagal 😢 — coba lagi ntar ya',
+    shortlinkUsage: 'kasih linknya dong — mis. {prefix}shortlink https://github.com/salsabytes/Wakaru 🔗',
+    shortlinkFailed: 'shortlink gagal 😢 — coba lagi ntar ya',
     pixivUsage:
       '🎨 *Pixiv* — cari ilustrasi dari Pixiv\n' +
       '• `{prefix}pixiv alya kujou` — cari aman (default)\n' +
@@ -330,6 +332,8 @@ const STRINGS: Record<string, Record<string, string>> = {
     wikiUsage: 'give me a query — e.g. {prefix}wiki soekarno 📖',
     wikiNotFound: 'no article found for "{query}" 😢 try another keyword',
     wikiFailed: 'wiki failed 😢 — try again later',
+    shortlinkUsage: 'give me a link — e.g. {prefix}shortlink https://github.com/salsabytes/Wakaru 🔗',
+    shortlinkFailed: 'shortlink failed 😢 — try again later',
     pixivUsage:
       '🎨 *Pixiv* — search Pixiv illustrations\n' +
       '• `{prefix}pixiv alya kujou` — safe search (default)\n' +
