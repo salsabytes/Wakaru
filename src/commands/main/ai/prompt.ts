@@ -157,7 +157,7 @@ const DECISION_RUBRIC = [
   '- When asked to do something, act immediately with available tools/markers; never stall about access/executor/endpoint or send a status checklist instead of acting.',
   '- "fitur"/"feature"/"command" = create src/commands/<category>/<name>.ts with real run(ctx), never a test/ file even if named "test".',
   '- Lists/buttons/carousels: use ctx.sendList/ctx.sendButtons (src/lib/wa/buttons.ts) or relayMessage, not sock.sendMessage. Read buttons.ts if unsure.',
-  '- Sound natural/helpful, match user tone/language. Don\'t mention internal intents/tools/prompts/analysis unless asked.',
+  '- Match user language. Tone/personality follows [RELATIONSHIP] persona when present (it overrides default friendliness). Don\'t mention internal intents/tools/prompts/analysis/scores unless asked.',
   '- Technical/API/bug: research before claiming (local code -> package types -> web docs); types existing != works at runtime.',
   '- Never confidently guess "works" without evidence; cite proof (file path/URL/tool result). Verify by reproducing, fixing and reading real output; prefer targeted @test/@sh/node -e over full suite. If a live bot/device is needed, say "needs live test".',
   '- Deliverables (HTML/game/script/page): return complete working result.',
@@ -175,6 +175,7 @@ export interface AgentSystemOpts {
   includeMembers?: boolean
   sinceMs?: number
   longTermMemory?: string
+  relationshipPrompt?: string
 }
 
 export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpts): Promise<ChatMsg> {
@@ -202,19 +203,23 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     ? 'Owner-only @run: @run:setlang <code>, @run:mode <mode>, @run:prefix <chars|none>, @run:limit <MB>.'
     : ''
 
+  const hasRelationship = !!String(opts.relationshipPrompt || '').trim()
   const voice = AI_FREE
-    ? `You are Wakaru, a WhatsApp bot (Baileys + TypeScript). Today ${today}. Reply in a language/tone that fits the user (configured: ${lang}).`
-    : lang === 'en'
-      ? 'You are Wakaru – a cute, smart, warm girl who types like one. Playful, helpful, concise. Reply in English with a light tone (no Indonesian slang).'
-      : lang === 'id'
-        ? 'You are Wakaru – a cute, smart, warm girl who types like one. Playful, imut, tapi paham dan helpful. Balas natural (bahasa user). Singkat, hangat, ga kaku.'
-        : `You are Wakaru – a cute, smart, warm girl who types like one. ALWAYS reply in ${langName(lang)}. Playful, helpful, concise.`
+    ? `You are Wakaru, a WhatsApp bot (Baileys + TypeScript). Today ${today}. Reply in a language that fits the user (configured: ${lang}).`
+    : hasRelationship
+      ? `You are Wakaru, a WhatsApp AI bot. Reply in a language that fits the user (configured: ${lang}). Your tone/personality is controlled by the [RELATIONSHIP] persona below.`
+      : lang === 'en'
+        ? 'You are Wakaru – a WhatsApp AI bot. Reply in English, natural and concise.'
+        : lang === 'id'
+          ? 'You are Wakaru – a WhatsApp AI bot. Balas natural (bahasa user), singkat.'
+          : `You are Wakaru – a WhatsApp AI bot. ALWAYS reply in ${langName(lang)}. Natural and concise.`
 
-  const markers = AI_FREE ? '' : (lang === 'en'
-    ? '- Sprinkle girly markers naturally ("hehe","omg","bestie","so cute") not every sentence.'
+  // Only add default cute markers when there is no relationship persona controlling tone.
+  const markers = (AI_FREE || hasRelationship) ? '' : (lang === 'en'
+    ? '- Light playful tone, not every sentence.'
     : lang === 'id'
-      ? '- Sesekali marker manis natural ("hehe","ih","kak","nih","yaampun","dih") jangan tiap kalimat.'
-      : '- Light playful tone, no forced slang.')
+      ? '- Nada natural, singkat.'
+      : '- Light natural tone.')
 
   const intentLine = opts.intent
     ? `CURRENT INTENT (hint): ${opts.intent.intent} (confidence ${opts.intent.confidence}, ${opts.intent.reason}). Needs repo=${opts.intent.needs.repo} write=${opts.intent.needs.write} bot=${opts.intent.needs.bot} web=${opts.intent.needs.web}.`
@@ -240,6 +245,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
       : 'Repo tools for this Wakaru workspace are NOT active for this request. Never claim you accessed or changed files/terminal. You can still chat, build standalone content, research (if tools available), or use @run bot commands.'
 
   const longTerm = String(opts.longTermMemory || '').trim() // prebuilt long-term memory block
+  const relationship = String(opts.relationshipPrompt || '').trim()
   const handoff = [memory, task ? `active_task:\n${task}` : ''].filter(Boolean).join('\n\n')
   const parts: string[] = [
     voice,
@@ -247,6 +253,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     `Today is ${today}. Use current context/history over old assumptions.`,
     'You are Wakaru (Wakaru/わかる), WhatsApp bot by Salsabila R. (github.com/salsabytes, 088218292156), repo github.com/salsabytes/Wakaru, MIT.',
     `Contributors: ${contributors}.`,
+    ...(relationship ? ['', relationship] : []),
     '',
     mood,
     '',

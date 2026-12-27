@@ -1,4 +1,5 @@
 import { clearLongTermMemory, formatMemoryStats } from '../../lib/ai/aiLongMemory.ts'
+import { clearRelationship, formatRelationshipDebug } from '../../lib/ai/aiRelationship.ts'
 
 const jidFromArg = (raw: string): string => {
   const t = String(raw || '').trim()
@@ -29,11 +30,13 @@ export default {
 
     if (sub === 'clear') {
       clearLongTermMemory(target)
-      await ctx.reply(`🧠 Long-term memory dibersihkan untuk:\n${target}`)
+      clearRelationship(target)
+      await ctx.reply(`🧠 Long-term memory + relationship dibersihkan untuk:\n${target}`)
       return
     }
 
     const report = formatMemoryStats(target)
-    await ctx.reply(report)
+    const rel = formatRelationshipDebug(target)
+    await ctx.reply(report + '\n\n' + rel)
   },
 } satisfies Command

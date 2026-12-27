@@ -19,7 +19,9 @@ Wakaru menjalankan TypeScript langsung di Node.js (tanpa build step). Bisa chat,
 
 ## Fitur
 
-- **AI agentic (`.ai`)** — chat, ingat konteks per chat, dan jalankan command bot lewat `@run:<cmd>`. Mode owner bisa baca/edit repo dengan tool marker (`@read/@ls/@grep/@write/@edit/@rm/@typecheck/@test/@done`), dibatasi ke `src/`, `test/`, dan docs, dengan rollback otomatis kalau verifikasi gagal.
+- **AI agentic (`.ai`)** — chat, ingat konteks, dan jalankan command bot lewat `@run:<cmd>`. Mode owner bisa baca/edit repo dengan tool marker (`@read/@ls/@grep/@write/@edit/@rm/@typecheck/@test/@done`), dibatasi ke `src/`, `test/`, dan docs, dengan rollback otomatis kalau verifikasi gagal.
+- **Long-term memory** — simpan memori per user (JID) di SQLite (`data/memory.db`): rolling summary, fakta user yang stabil, dan recall pesan lama via FTS5 (diambil selektif, bukan seluruh history).
+- **Relationship / Affinity** — tiap user punya skor/level afinitas yang ngaruh ke persona AI (Level 1 jutek/asing → Level 4 malu-malu yandere cantik, playful & aman). Mood dan absen (bisa ngambek kalau lama ngilang) diproses di background.
 - **Downloader** — YouTube (`.play`, `.ytmp3`, `.ytmp4`), TikTok, Instagram, Facebook, Pinterest, SoundCloud, Spotify, X/Twitter.
 - **Stiker & media** — foto/video ke stiker, stiker ke gambar, video ke audio, brat sticker, AI upscale (`.hd`).
 - **Tools grup** — kick/promote/demote/add, hidetag, anti-link, anti-delete, welcome/goodbye.
@@ -88,6 +90,7 @@ Kirim **`.menu`** di WhatsApp untuk daftar command terbaru.
 | Kategori | Contoh |
 |---|---|
 | AI / chat | `.ai`, `.menu`, `.wiki`, `.setlang`, `.remind`, `.afk` |
+| AI debug (owner) | `.memory` |
 | Media / stiker | `.sticker`, `.toimg`, `.brat`, `.toaudio`, `.hd`, `.iqc` |
 | Downloader | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.pixiv`, `.cosplay`, `.soundcloud`, `.spotify`, `.twitter` |
 | Grup | `.kick`, `.promote`, `.demote`, `.add`, `.hidetag`, `.antilink`, `.antidelete`, `.welcome`, `.goodbye` |
@@ -99,6 +102,9 @@ Kirim **`.menu`** di WhatsApp untuk daftar command terbaru.
 - `.ai <pesan>` bisa chat biasa atau menjalankan command bot (`@run:<cmd>`).
 - Mode repo owner hanya untuk workspace ini. Edit dibatasi ke `src/`, `test/`, dan docs; perubahan diverifikasi dengan typecheck/test dan rollback otomatis kalau gagal.
 - Pakai `@repo ...` atau `@chat ...` untuk memaksa mode.
+- **Long-term memory**: AI nyimpen memori per user di `data/memory.db` (arsip chat, rolling summary, fakta user, recall FTS5). Pengambilan konteks selektif biar prompt tetap kecil.
+- **Relationship/Affinity**: tiap user punya `affinity_score` (0–100), `level` (1–4), `mood`, streak, dan last interaction. Persona berubah sesuai level (jutek/asing → kenalan tsundere → manis posesif halus → malu-malu yandere cantik, playful & aman). Update afinitas/mood jalan di background (async extractor); kalau user level tinggi ngilang >24 jam, mood bisa jadi `ngambek`.
+- **Debug**: `.memory` (owner) buat lihat summary/fakta/relationship per JID; `.memory clear` buat bersihin.
 - Backend: Wakafy AI API. `WAKAFY_API_KEY` opsional; public key sudah built-in. `WAKARU_AI_MODEL`, `WAKARU_AI_FREE`, dan `aiFree` mengatur perilaku.
 
 ## Development

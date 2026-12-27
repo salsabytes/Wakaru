@@ -54,7 +54,7 @@ export function closeMemoryDb(): void {
   db = null
 }
 
-function getDb(): DatabaseSync {
+export function getDb(): DatabaseSync {
   if (db) return db
   if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true })
   const dir = dirname(DB_PATH)
@@ -105,6 +105,17 @@ function migrate(d: DatabaseSync): void {
       last_extracted_message_id INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS user_relationships (
+      jid TEXT PRIMARY KEY,
+      nickname TEXT,
+      affinity_score INTEGER NOT NULL DEFAULT 10,
+      level INTEGER NOT NULL DEFAULT 1,
+      mood TEXT NOT NULL DEFAULT 'normal',
+      streak_days INTEGER NOT NULL DEFAULT 0,
+      last_interaction_at INTEGER,
+      updated_at INTEGER NOT NULL
+    );
   `)
 
   // FTS5 index for old-message recall. rowid = chat_messages.id.
@@ -135,17 +146,25 @@ function migrate(d: DatabaseSync): void {
   `)
 }
 
-function normJid(jid: string): string {
+export function normJid(jid: string): string {
   return String(jid || '').trim().toLowerCase()
 }
 
-function clip(s: string, max: number): string {
+export function clipText(s: string, max: number): string {
   const t = String(s || '').replace(/\s+/g, ' ').trim()
   return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t
 }
 
-function now(): number {
+function clip(s: string, max: number): string {
+  return clipText(s, max)
+}
+
+export function nowMs(): number {
   return Date.now()
+}
+
+function now(): number {
+  return nowMs()
 }
 
 export function storeMessage(jidRaw: string, role: 'user' | 'assistant' | 'system', content: string): number {
@@ -540,16 +559,21 @@ function formatMsgsForPrompt(msgs: Array<{ role: string; content: string }>): st
     .slice(0, 6000)
 }
 
+export interface RelationshipSignal {
+  affinityDelta?: number
+  moodUpdate?: 'normal' | 'ngambek' | 'cemburu' | 'senang' | string | null
+}
+
 async function runFactExtraction(
   jid: string,
   ask: (msgs: ChatMsg[]) => Promise<string | { text: string }>,
-): Promise<void> {
+): Promise<RelationshipSignal | null> {
   const state = getMemoryState(jid)
   const newCount = countMessagesSince(jid, state.lastExtractedMessageId)
-  if (newCount < EXTRACT_EVERY) return
+  if (newCount < EXTRACT_EVERY) return null
 
   const msgs = getMessagesSince(jid, state.lastExtractedMessageId, 40)
-  if (!msgs.length) return
+  if (!msgs.length) return null
   const lastId = msgs[msgs.length - 1]!.id
 
   const existing = getFacts(jid, MAX_FACTS_PER_USER)
@@ -559,15 +583,18 @@ async function runFactExtraction(
 
   const prompt = [
     'Extract durable long-term facts about the USER from the chat excerpt.',
+    'Also score relationship signal for this interaction.',
     'Return ONLY strict JSON (no markdown, no explanation).',
     'Schema:',
-    '{"new_facts":[{"fact":"short factual statement about user","category":"profile|preference|work|goal|constraint|other","confidence":0.0,"replaces":"optional old fact substring to replace"}]}',
+    '{"new_facts":[{"fact":"short factual statement about user","category":"profile|preference|work|goal|constraint|other","confidence":0.0,"replaces":"optional old fact substring to replace"}],"affinity_delta":0,"mood_update":"normal|ngambek|cemburu|senang"}',
     'Rules:',
     '- Only stable/useful facts about the user (name, language, preferences, job, projects, goals, constraints).',
     '- Ignore greetings, jokes, temporary moods, one-off requests, and assistant-only details.',
     '- Max 8 facts. If none, return {"new_facts":[]}.',
     '- Keep each fact <= 160 chars, specific and non-duplicate.',
     '- If a fact updates/conflicts with an existing one, include "replaces" with a short substring of the old fact.',
+    '- affinity_delta: integer -5..+5 (friendly/curhat/praise/consistent = positive; rude/cold/mentions preferring other AI = negative; neutral = 0).',
+    '- mood_update: one of normal, ngambek, cemburu, senang based on the latest interaction tone.',
   ].join('\n')
 
   const user = [
@@ -581,6 +608,10 @@ async function runFactExtraction(
   ])
   const text = typeof out === 'string' ? out : String(out?.text || '')
   const parsed = parseJsonObject(text)
+  if (!parsed || typeof parsed !== 'object') {
+    setMemoryState(jid, lastId)
+    return null
+  }
   const arr = Array.isArray(parsed?.new_facts) ? parsed.new_facts : []
   const cleaned = arr
     .map((x: any) => ({
@@ -594,6 +625,12 @@ async function runFactExtraction(
 
   if (cleaned.length) upsertFacts(jid, cleaned)
   setMemoryState(jid, lastId)
+
+  const affinityDelta = Number.isFinite(Number(parsed?.affinity_delta))
+    ? Math.max(-5, Math.min(5, Math.round(Number(parsed.affinity_delta))))
+    : 0
+  const moodUpdate = typeof parsed?.mood_update === 'string' ? parsed.mood_update : null
+  return { affinityDelta, moodUpdate }
 }
 
 async function runRollingSummary(
@@ -640,6 +677,7 @@ async function runRollingSummary(
 export function scheduleMemoryPostProcess(
   jidRaw: string,
   ask: (msgs: ChatMsg[]) => Promise<string | { text: string }>,
+  opts?: { onRelationshipSignal?: (signal: RelationshipSignal) => void },
 ): void {
   const jid = normJid(jidRaw)
   if (!jid) return
@@ -647,7 +685,10 @@ export function scheduleMemoryPostProcess(
   inFlight.add(jid)
   void (async () => {
     try {
-      await runFactExtraction(jid, ask)
+      const signal = await runFactExtraction(jid, ask)
+      if (signal && opts?.onRelationshipSignal) {
+        try { opts.onRelationshipSignal(signal) } catch (e) { logger.warn('memory: relationship signal failed', (e as Error)?.message ?? e) }
+      }
       await runRollingSummary(jid, ask)
     } catch (err) {
       logger.warn('memory: post-process failed', (err as Error)?.message ?? err)

@@ -19,7 +19,9 @@ Wakaru runs TypeScript directly on Node.js (no build step). It handles chat, med
 
 ## Features
 
-- **Agentic AI (`.ai`)** — chat, remember per-chat context, and run bot commands with `@run:<cmd>`. Owner mode can inspect/edit the repo with tool markers (`@read/@ls/@grep/@write/@edit/@rm/@typecheck/@test/@done`), sandboxed to `src/`, `test/`, and docs, with automatic rollback on failed verification.
+- **Agentic AI (`.ai`)** — chat, remember context, and run bot commands with `@run:<cmd>`. Owner mode can inspect/edit the repo with tool markers (`@read/@ls/@grep/@write/@edit/@rm/@typecheck/@test/@done`), sandboxed to `src/`, `test/`, and docs, with automatic rollback on failed verification.
+- **Long-term memory** — stores per-user (JID) chat memory in SQLite (`data/memory.db`): rolling summary, stable user facts, and FTS5 keyword recall for relevant past messages (injected selectively, not whole history).
+- **Relationship / Affinity** — each user has an affinity score/level that shapes AI personality over time (Level 1 jutek/asing → Level 4 malu-malu yandere, playful & safe). Mood and absence (ngambek when gone too long) are handled in background.
 - **Downloaders** — YouTube (`.play`, `.ytmp3`, `.ytmp4`), TikTok, Instagram, Facebook, Pinterest, SoundCloud, Spotify, X/Twitter.
 - **Stickers & media** — photo/video to sticker, sticker to image, video to audio, brat sticker, AI upscale (`.hd`).
 - **Group tools** — kick/promote/demote/add, hidetag, anti-link, anti-delete, welcome/goodbye.
@@ -88,6 +90,7 @@ Send **`.menu`** in WhatsApp for the live, up-to-date list.
 | Category | Examples |
 |---|---|
 | AI / chat | `.ai`, `.menu`, `.wiki`, `.setlang`, `.remind`, `.afk` |
+| AI debug (owner) | `.memory` |
 | Media / stickers | `.sticker`, `.toimg`, `.brat`, `.toaudio`, `.hd`, `.iqc` |
 | Downloaders | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.pixiv`, `.cosplay`, `.soundcloud`, `.spotify`, `.twitter` |
 | Group | `.kick`, `.promote`, `.demote`, `.add`, `.hidetag`, `.antilink`, `.antidelete`, `.welcome`, `.goodbye` |
@@ -99,6 +102,9 @@ Send **`.menu`** in WhatsApp for the live, up-to-date list.
 - `.ai <message>` can chat normally or invoke bot commands (`@run:<cmd>`).
 - Owner repo mode is for this workspace only. Edits are limited to `src/`, `test/`, and docs; writes are verified with typecheck/tests and rolled back on failure.
 - Use `@repo ...` or `@chat ...` to force mode.
+- **Long-term memory**: AI stores per-user memory in `data/memory.db` (chat archive, rolling summary, user facts, FTS5 recall). Retrieval is selective so the prompt stays small.
+- **Relationship/Affinity**: each user has `affinity_score` (0–100), `level` (1–4), `mood`, streak, and last interaction. Persona changes by level (jutek/asing → kenalan tsundere → manis posesif halus → malu-malu yandere cantik, playful & safe). Affinity/mood updates run in background (async extractor); if a high-level user disappears >24h, mood can become `ngambek`.
+- **Debug**: `.memory` (owner) shows summary/facts/relationship for a JID; `.memory clear` clears it.
 - Backend: Wakafy AI API. `WAKAFY_API_KEY` is optional; a public key is built in. `WAKARU_AI_MODEL`, `WAKARU_AI_FREE`, and `aiFree` adjust behavior.
 
 ## Development

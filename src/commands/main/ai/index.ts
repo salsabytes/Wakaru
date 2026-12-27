@@ -13,6 +13,7 @@ import { clearAiHistory, clearPendingAiFiles, getAiHistory, getAiMood, getPendin
 import { extractMoodReply } from '../../../lib/ai/aiMood.ts'
 import { clearHandoff, handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
 import { buildMemoryContext, clearLongTermMemory, formatMemoryContext, scheduleMemoryPostProcess, storeMessage } from '../../../lib/ai/aiLongMemory.ts'
+import { applyRelationshipSignal, clearRelationship, formatRelationshipPrompt, prepareRelationshipPrompt } from '../../../lib/ai/aiRelationship.ts'
 import { clearPendingAiAsk, setPendingAiAsk } from '../../../lib/ai/aiAsk.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
 import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest, isImageRequest, isUrlResearchRequest, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
@@ -849,6 +850,7 @@ export default {
       }
       if (memIntent === 'forgot') {
         try { clearLongTermMemory(memoryJid) } catch {}
+        try { clearRelationship(memoryJid) } catch {}
         return ctx.reply('Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.')
       }
       return ctx.reply('Oke, aku ingat itu ya.')
@@ -1041,6 +1043,9 @@ export default {
     // Pull compact memory context (summary/facts/relevant past).
     const memoryContext = buildMemoryContext(memoryJid, query)
     const longTermMemory = formatMemoryContext(memoryContext)
+    // Relationship/persona state (also updates last interaction + absence mood).
+    const relationshipCtx = prepareRelationshipPrompt(memoryJid)
+    const relationshipPrompt = formatRelationshipPrompt(relationshipCtx)
     const mergeWorklog = (prev: string[] | undefined, add: string[]): string[] => {
       const seen = new Map<string, string>()
       for (const e of [...(prev ?? []), ...add]) seen.set(e.split('\n')[0] ?? e, e)
@@ -1062,7 +1067,7 @@ export default {
     try {
       const recentLimit = asksChatRecap ? Math.max(25, recapCount ?? 25) : (decision.intent === 'bot_action' || decision.intent === 'chat' ? 12 : 25)
       const includeMembers = !asksChatRecap
-      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers, sinceMs: recapSinceMs, longTermMemory })
+      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers, sinceMs: recapSinceMs, longTermMemory, relationshipPrompt })
       if (system.content.length > 8000) logger.warn('ai: system prompt long', system.content.length, 'descAt', system.content.indexOf('group description'), 'contextAt', system.content.indexOf('CONTEXT:'))
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
@@ -1173,8 +1178,10 @@ export default {
       scheduleMemoryRefresh(histKey, getAiHistory(histKey), (m) => askLLM(m))
       try {
         storeMessage(memoryJid, 'assistant', finalText)
-        // Background only: extract facts / roll summary.
-        scheduleMemoryPostProcess(memoryJid, (m) => askLLM(m))
+        // Background only: extract facts / roll summary / relationship signal.
+        scheduleMemoryPostProcess(memoryJid, (m) => askLLM(m), {
+          onRelationshipSignal: (signal) => applyRelationshipSignal(memoryJid, signal),
+        })
       } catch (err) {
         logger.warn('long memory schedule failed:', (err as Error)?.message ?? err)
       }

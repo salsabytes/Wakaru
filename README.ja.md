@@ -19,7 +19,9 @@ Wakaru は Node.js 上で TypeScript を直接実行します（ビルド不要�
 
 ## 機能
 
-- **Agentic AI (`.ai`)** — チャット、チャットごとの文脈保持、`@run:<cmd>` による bot コマンド実行。オーナーモードでは `@read/@ls/@grep/@write/@edit/@rm/@typecheck/@test/@done` を使い、`src/`・`test/`・docs に限定して repo を編集できます。検証失敗時は自動ロールバックします。
+- **Agentic AI (`.ai`)** — チャット、文脈保持、`@run:<cmd>` による bot コマンド実行。オーナーモードでは `@read/@ls/@grep/@write/@edit/@rm/@typecheck/@test/@done` を使い、`src/`・`test/`・docs に限定して repo を編集できます。検証失敗時は自動ロールバックします。
+- **長期メモリ** — ユーザー(JID)ごとの記憶を SQLite (`data/memory.db`) に保存（要約・安定した事実・FTS5 で過去メッセージ検索）。必要な文脈だけをプロンプトに注入します。
+- **Relationship / Affinity** — ユーザーごとの親密度スコア/レベルで AI の人格が変化（Level 1 ツン/よそよそしめ → Level 4 恥ずかしがり屋ヤンデレ、playful & safe）。mood/長時間不在（ngambek）も background で処理。
 - **ダウンローダー** — YouTube (`.play`, `.ytmp3`, `.ytmp4`)、TikTok、Instagram、Facebook、Pinterest、SoundCloud、Spotify、X/Twitter。
 - **ステッカー / メディア** — 写真/動画→ステッカー、ステッカー→画像、動画→音声、brat sticker、AI upscale (`.hd`)。
 - **グループツール** — kick/promote/demote/add、hidetag、anti-link、anti-delete、welcome/goodbye。
@@ -88,6 +90,7 @@ npm run start           # QR
 | カテゴリ | 例 |
 |---|---|
 | AI / chat | `.ai`, `.menu`, `.wiki`, `.setlang`, `.remind`, `.afk` |
+| AI debug (owner) | `.memory` |
 | Media / sticker | `.sticker`, `.toimg`, `.brat`, `.toaudio`, `.hd`, `.iqc` |
 | Downloader | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.pixiv`, `.cosplay`, `.soundcloud`, `.spotify`, `.twitter` |
 | Group | `.kick`, `.promote`, `.demote`, `.add`, `.hidetag`, `.antilink`, `.antidelete`, `.welcome`, `.goodbye` |
@@ -99,6 +102,9 @@ npm run start           # QR
 - `.ai <message>` は通常チャット、または bot コマンド実行（`@run:<cmd>`）ができます。
 - Owner repo mode はこの workspace 専用です。編集は `src/`、`test/`、docs に限定され、typecheck/test で検証され、失敗時はロールバックされます。
 - `@repo ...` / `@chat ...` でモードを強制できます。
+- **長期メモリ**: ユーザーごとの記憶を `data/memory.db` に保存（chat archive / rolling summary / facts / FTS5 recall）。必要な分だけ取得して prompt を小さく保ちます。
+- **Relationship/Affinity**: `affinity_score` (0–100), `level` (1–4), `mood`, streak, last interaction を保持。レベルで人格が変化（ツン/よそよそしめ → tsundere → 甘め/少し独占欲 → 恥ずかしがり屋ヤンデレ、playful & safe）。更新は async background。高レベルで24時間以上不在だと `ngambek` になることがあります。
+- **Debug**: `.memory`（owner）で summary/facts/relationship を確認、`.memory clear` で削除。
 - Backend: Wakafy AI API。`WAKAFY_API_KEY` は任意（public key 内蔵）。`WAKARU_AI_MODEL`、`WAKARU_AI_FREE`、`aiFree` で挙動を調整できます。
 
 ## 開発
