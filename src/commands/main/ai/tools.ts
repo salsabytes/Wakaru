@@ -16,9 +16,27 @@ export const parseRuns = (text: string) =>
     args: (m[2] ?? '').trim(),
   }))
 
+const RUN_MARKER = '(?:@run:[a-z][a-z0-9_-]*|@fav[ \\t]+[a-z]+)(?:[ \\t]+[^\\n]*)?'
+const RUN_LINE = new RegExp(`^\\s*${RUN_MARKER}\\s*$`, 'i')
+const RUN_INLINE = new RegExp(RUN_MARKER, 'gi')
+
+// Hide @run/@fav markers from text that is kept alongside a tool action (e.g. a reaction sticker).
+export const stripRunMarkers = (text: string): string =>
+  String(text ?? '')
+    .split(/\r?\n/)
+    .filter((line) => !RUN_LINE.test(line))
+    .join('\n')
+    .replace(RUN_INLINE, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+
 // `sent` = the command already posted something visible in the chat, so an extra AI
 // summary would duplicate it; `failed` = nothing was shown, so the AI should explain.
-export type ToolResult = { text: string; sent: boolean; failed: boolean }
+// `keepReply` = still send the AI's short text alongside the action (reaction sticker).
+// `stickers` = sticker buffers to send after the text reply (so text comes first).
+export type ToolResult = { text: string; sent: boolean; failed: boolean; keepReply?: boolean; stickers?: Buffer[] }
 
 const failed = (text: string): ToolResult => ({ text, sent: false, failed: true })
 

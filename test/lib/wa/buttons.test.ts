@@ -55,12 +55,12 @@ test('quick reply tap serializes to a play button pick', () => {
     pushName: 'Tester',
     message: {
       templateButtonReplyMessage: {
-        selectedId: 'play:3',
+        selectedId: 'play:abc123:3',
         selectedDisplayText: '3. Song',
       },
     },
   } as unknown as WAMessage)
-  assert.equal(m.button?.id, 'play:3')
+  assert.equal(m.button?.id, 'play:abc123:3')
   assert.equal(parseButtonPick(m.button?.id ?? '')?.index, 2)
 })
 
@@ -71,10 +71,10 @@ test('legacy list tap serializes to a play button pick', () => {
     message: {
       listResponseMessage: {
         title: '2. Two',
-        singleSelectReply: { selectedRowId: 'play:2' },
+        singleSelectReply: { selectedRowId: 'play:abc123:2' },
       },
     },
   } as unknown as WAMessage)
-  assert.equal(m.button?.id, 'play:2')
+  assert.equal(m.button?.id, 'play:abc123:2')
   assert.equal(parseButtonPick(m.button?.id ?? '')?.index, 1)
 })

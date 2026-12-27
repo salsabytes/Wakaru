@@ -126,7 +126,7 @@ test('nothing usable shows usage', async () => {
 
 // --- sticker duration -------------------------------------------------------
 // The sound is cut to the sticker's own animation length, so the sticker and the
-// audio end together. A 7 s animation next to a 5 s sound is the bug this guards.
+// audio end together. A longer animation next to a shorter sound is the bug this guards.
 
 const chunk = (fourcc: string, size: number): Buffer => {
   const head = Buffer.alloc(8)

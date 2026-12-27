@@ -45,6 +45,8 @@ const load = async (): Promise<void> => {
     if (!cmd?.name || typeof cmd.run !== 'function') continue // helpers (prompt.ts, tools.ts) auto-skip
     const canonical = cmd.name.toLowerCase()
     next.set(canonical, { ...cmd, name: canonical, category: relative(ROOT, file).split(/[\\/]/)[0] })
+    // Resolve by primary name too, so lookups are explicit.
+    nextResolve.set(canonical, canonical)
     for (const alias of cmd.aliases ?? []) nextResolve.set(alias.toLowerCase(), canonical)
   }
   // Swap only after every file loaded, so a running bot never sees half a list.

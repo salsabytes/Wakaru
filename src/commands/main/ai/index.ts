@@ -9,15 +9,18 @@ import { tx } from '../../../lib/lang.ts'
 import { logger } from '../../../lib/logger.ts'
 import { fetchBuffer, UA } from '../../../lib/api/http.ts'
 import { sendRichParts } from '../../../lib/wa/richmsg.ts'
-import { clearAiHistory, clearPendingAiFiles, getAiHistory, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
+import { clearAiHistory, clearPendingAiFiles, getAiHistory, getAiMood, getPendingAiFiles, pendingAiFilesAge, saveAiHistory, setAiMood, trimFilesToBudget } from '../../../lib/ai/aiHistory.ts'
+import { extractMoodReply } from '../../../lib/ai/aiMood.ts'
 import { clearHandoff, handleMemoryIntent, scheduleDropSummary, scheduleMemoryRefresh, formatMemory } from '../../../lib/ai/aiMemory.ts'
+import { buildMemoryContext, clearLongTermMemory, formatMemoryContext, scheduleMemoryPostProcess, storeMessage } from '../../../lib/ai/aiLongMemory.ts'
 import { clearPendingAiAsk, setPendingAiAsk } from '../../../lib/ai/aiAsk.ts'
 import { AI_FREE, buildAgentSystem } from './prompt.ts'
 import { CONTINUE_HINT, extractChatRecapCount, intentToMode, isChatRecapRequest, isImageRequest, isUrlResearchRequest, routeText, smartDecide, takeModeOverride, TOPIC_BREAK, type IntentDecision } from '../../../lib/ai/aiRoute.ts'
 import { clearTask, formatTaskHint, formatTaskScratchpad, formatTaskWorklog, getTask, isActiveRepoTask, isRecentRepoTask, setTask, updateTask } from '../../../lib/ai/aiTask.ts'
 import { setAiBusy } from '../../../lib/ai/aiStatus.ts'
 import { hasRich, parseRich, richToText, waText } from './rich.ts'
-import { parseRuns, runTool } from './tools.ts'
+import { parseRuns, runTool, stripRunMarkers } from './tools.ts'
+import { markAutoStickerSent, maybeAutoFavoriteSticker, parseFavoriteActions, runFavoriteActions, type ToolMedia } from './favorites.ts'
 import { autoChecks, checkLabel, extractChecks, runChecks } from './checks.ts'
 
 const MAX_ROUNDS = AI_FREE ? 6 : 4
@@ -60,7 +63,7 @@ const describeAiMsg = (m: ChatMsg): string => {
 
 const MEDIA_TYPES = new Set(['imageMessage', 'documentMessage', 'videoMessage', 'audioMessage', 'stickerMessage'])
 const ASKS_MEDIA =
-  /(gambar|foto|image|photo|picture|sticker|stiker|video|audio|suara|voice|dokumen|document|pdf|file|lampiran|attachment|screenshot|ss\b|selfie|wajah|muka|orang|baju|warna|objek|tulisan|teks\s+di|apa\s+ini|ini\s+apa|siapa|liat|lihat|baca|analisis|jelasin|jelaskan|deskripsi|describe|read\s+(this|the)|what.+?(this|image|photo|picture)|who.+?(this|that))/i
+  /(gambar|foto|image|photo|picture|sticker|stiker|favorit|favorite|simpan|simpen|save|jadikan|video|audio|suara|voice|dokumen|document|pdf|file|lampiran|attachment|screenshot|ss\b|selfie|wajah|muka|orang|baju|warna|objek|tulisan|teks\s+di|apa\s+ini|ini\s+apa|siapa|liat|lihat|baca|analisis|jelasin|jelaskan|deskripsi|describe|read\s+(this|the)|what.+?(this|image|photo|picture)|who.+?(this|that))/i
 
 const asksAboutMedia = (text: string): boolean => ASKS_MEDIA.test(String(text || ''))
 
@@ -146,12 +149,15 @@ interface RunOpts {
   // Fires after each tool runs: one short "step + real output" line.
   // The caller keeps these so a follow-up message can resume the task.
   onToolLog?: (entry: string) => void
+  stickerMedia?: ToolMedia
 }
 
 interface ExchangeResult {
   text: string | null
   toolsRun: number
   images?: AiImage[]
+  stickerSent?: boolean
+  stickers?: Buffer[]
 }
 
 const DENIES_TOOL_ACCESS =
@@ -467,6 +473,35 @@ const runExchange = async (
     }
 
     if (repo || opts?.intent?.intent === 'research' || opts?.intent?.needs?.web) {
+      // Favorite-sticker markers are independent of repo/research mode. Handle a
+      // marker-only reply here instead of nudging the model to emit repo tools
+      // and losing the sticker action.
+      const routeFavs = parseFavoriteActions(reply)
+      if (routeFavs.length) {
+        const agentCheck = parseAgentActions(reply)
+        if (!agentCheck.actions.length) {
+          const favOut = await runFavoriteActions(routeFavs, ctx, opts?.stickerMedia)
+          if (favOut.sent && favOut.keepReply && !favOut.failed) {
+            const visible = stripRunMarkers(reply)
+            await done()
+            return { text: visible || null, toolsRun, images, stickerSent: favOut.stickers.length > 0, stickers: favOut.stickers }
+          }
+          if (favOut.sent && !favOut.failed) {
+            await done()
+            return { text: null, toolsRun, images, stickerSent: favOut.stickers.length > 0, stickers: favOut.stickers }
+          }
+          msgs.push({ role: 'assistant', content: reply })
+          const resultPrompt = AI_FREE
+            ? `tool results:\n${favOut.results.join('\n')}\nReply to the user naturally.`
+            : `tool results:\n${favOut.results.join('\n')}\nReply to the user in ONE short message.`
+          msgs.push({ role: 'user', content: resultPrompt })
+          if (round === lastRound) {
+            await done()
+            return { text: favOut.results.join('\n'), toolsRun, images }
+          }
+          continue
+        }
+      }
       const agent = parseAgentActions(reply)
       const unfinished = changePending()
       // Accept codegen-style fenced blocks (path=...) even without a @write marker.
@@ -729,19 +764,37 @@ const runExchange = async (
     }
 
     const runs = parseRuns(clean)
-    if (!runs.length) { await done(); return { text: finish(clean || reply), toolsRun, images } }
+    const favs = parseFavoriteActions(clean)
+    if (!runs.length && !favs.length) { await done(); return { text: finish(clean || reply), toolsRun, images } }
 
-    if (progress) await show(await tx('aiTools', { name: runs.map((r) => r.name).join(', ') }))
+    const toolNames = [...runs.map((r) => r.name), ...favs.map((f) => `favorite-${f.action}`)].join(', ')
+    if (progress) await show(await tx('aiTools', { name: toolNames }))
     const results: string[] = []
     let sent = false
     let failed = false
+    let keepReply = false
+    const stickers: Buffer[] = []
     for (const r of runs) {
       const out = await runTool(r, ctx)
       results.push(out.text)
       sent ||= out.sent
       failed ||= out.failed
+      keepReply ||= !!out.keepReply
     }
-    if (sent && !failed) { await done(); return { text: null, toolsRun, images } }
+    if (favs.length) {
+      const favOut = await runFavoriteActions(favs, ctx, opts?.stickerMedia)
+      results.push(...favOut.results)
+      if (favOut.stickers.length) stickers.push(...favOut.stickers)
+      sent ||= favOut.sent
+      failed ||= favOut.failed
+      keepReply ||= favOut.keepReply
+    }
+    if (sent && keepReply && !failed) {
+      const visible = stripRunMarkers(clean)
+      await done()
+      return { text: visible || null, toolsRun, images, stickerSent: stickers.length > 0, stickers }
+    }
+    if (sent && !failed) { await done(); return { text: null, toolsRun, images, stickerSent: stickers.length > 0, stickers } }
     msgs.push({ role: 'assistant', content: reply })
     const resultPrompt = AI_FREE
       ? `tool results:\n${results.join('\n')}\nReply to the user naturally.`
@@ -770,6 +823,18 @@ export default {
     const wantsMedia = asksAboutMedia(query)
     const pendingFiles = directFiles.length ? [] : (wantsMedia ? getPendingAiFiles(histKey) : [])
     const { attach: files, inline } = splitTextFiles([...pendingFiles, ...directFiles].slice(-MAX_AI_FILES))
+    const pendingSticker = pendingFiles.slice().reverse().find((f) => f.mime === 'image/webp' || f.name === 'sticker.webp')
+    const stickerMedia: ToolMedia | undefined = pendingSticker
+      ? {
+          mtype: 'stickerMessage',
+          mimetype: 'image/webp',
+          download: async () => Buffer.from(String(pendingSticker.data || ''), 'base64'),
+        }
+      : undefined
+
+    // Save the incoming message for long-term memory (per user JID).
+    const memoryJid = ctx.sender
+    try { storeMessage(memoryJid, 'user', query) } catch (err) { logger.warn('memory: store incoming failed', (err as Error)?.message ?? err) }
 
     const memIntent = handleMemoryIntent(histKey, query)
     if (memIntent) {
@@ -782,7 +847,11 @@ export default {
         clearPendingAiAsk(ctx.chat, ctx.sender)
         return ctx.reply('Oke, konteks obrolan AI di chat ini aku reset ya. Mulai topik baru.')
       }
-      return ctx.reply(memIntent === 'forgot' ? 'Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.' : 'Oke, aku ingat itu ya.')
+      if (memIntent === 'forgot') {
+        try { clearLongTermMemory(memoryJid) } catch {}
+        return ctx.reply('Oke, ingatan aku soal kamu di chat ini sudah aku hapus ya.')
+      }
+      return ctx.reply('Oke, aku ingat itu ya.')
     }
 
     let quotedBlock = ''
@@ -906,7 +975,7 @@ export default {
     const continuingRepoTask = !!(prevTask && prevTask.status === 'active' && isActiveRepoTask(histKey))
     if (continuingRepoTask && !TOPIC_BREAK.test(query) && !forced && !asksChatRecap) {
       const q = query.trim()
-      const explicitBotTarget = /\b(stiker|sticker|download|unduh|ytmp3|ytmp4|play\b|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|upscale|brat|toimg|toaudio|menu|wiki|ping)\b/i.test(q)
+      const explicitBotTarget = /\b(stiker|sticker|favorit|favorite|download|unduh|ytmp3|ytmp4|play\b|lagu|musik|tiktok|instagram|ig\b|facebook|fb\b|soundcloud|spotify|kick|promote|demote|hidetag|tagall|antilink|antidelete|remind|ingetin|upscale|brat|toimg|toaudio|menu|wiki|ping)\b/i.test(q)
       const follow =
         /^(iya|ya|yap|yoi|ok|oke|gas|lanjut|sip|boleh|coba|cobain|tes|test|preview|demo|run|jalanin|kirim|send)(\b.*)?$/i.test(q) ||
         (q.length <= 60 && CONTINUE_HINT.test(q))
@@ -963,10 +1032,15 @@ export default {
     let finalText: string | null = ''
     let toolsRun = 0
     let images: AiImage[] | undefined
+    let stickerSent = false
+    const pendingStickers: Buffer[] = []
     const repo: RepoSession | undefined = repoEnabled ? {} : undefined
     // Carry real tool results across messages so follow-ups resume.
     // Without this, every new message starts from zero and re-reads the same files.
     const toolLog: string[] = []
+    // Pull compact memory context (summary/facts/relevant past).
+    const memoryContext = buildMemoryContext(memoryJid, query)
+    const longTermMemory = formatMemoryContext(memoryContext)
     const mergeWorklog = (prev: string[] | undefined, add: string[]): string[] => {
       const seen = new Map<string, string>()
       for (const e of [...(prev ?? []), ...add]) seen.set(e.split('\n')[0] ?? e, e)
@@ -988,7 +1062,7 @@ export default {
     try {
       const recentLimit = asksChatRecap ? Math.max(25, recapCount ?? 25) : (decision.intent === 'bot_action' || decision.intent === 'chat' ? 12 : 25)
       const includeMembers = !asksChatRecap
-      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers, sinceMs: recapSinceMs })
+      const system = await buildAgentSystem(ctx, { repoEnabled, canWrite, intent: decision, activeTask: taskContext || undefined, recentLimit, includeMembers, sinceMs: recapSinceMs, longTermMemory })
       if (system.content.length > 8000) logger.warn('ai: system prompt long', system.content.length, 'descAt', system.content.indexOf('group description'), 'contextAt', system.content.indexOf('CONTEXT:'))
       const history = trimFilesToBudget(getAiHistory(histKey), wantsMedia ? MAX_AI_FILES - files.length : 0)
       const msgs: ChatMsg[] = [
@@ -1005,10 +1079,13 @@ export default {
           canWrite,
           intent: decision,
           onToolLog: (entry) => { toolLog.push(entry) },
+          stickerMedia,
         })
         finalText = ex.text
         toolsRun = ex.toolsRun
         images = ex.images
+        stickerSent = !!ex.stickerSent
+        if (ex.stickers?.length) pendingStickers.push(...ex.stickers)
       } catch (err) {
         finalText = `[error] ${(err as Error).message}`
       } finally {
@@ -1065,16 +1142,50 @@ export default {
       updateTask(histKey, { status: 'active', needsWrite: true, notes: ['no file changed'] })
     }
 
-    if (finalText === null) return
+    if (finalText === null) {
+      if (stickerSent && pendingFiles.length) clearPendingAiFiles(histKey)
+      return
+    }
+
+    const parsedMood = extractMoodReply(finalText)
+    finalText = parsedMood.text
+    if (parsedMood.mood) setAiMood(histKey, parsedMood.mood)
+
+    if (!stickerSent && finalText.trim() && !finalText.startsWith('?') && !finalText.startsWith('[error]')) {
+      try {
+        const auto = await maybeAutoFavoriteSticker(
+          { query, reply: finalText, mood: parsedMood.mood ?? getAiMood(histKey) ?? undefined, key: histKey },
+          ctx,
+        )
+        if (auto?.sent && !auto.failed) {
+          stickerSent = true
+          if (auto.stickers?.length) pendingStickers.push(...auto.stickers)
+        }
+      } catch (err) {
+        logger.warn('auto favorite sticker failed:', (err as Error)?.message ?? err)
+      }
+    }
 
     if (finalText.trim()) {
       const dropped = saveAiHistory(histKey, userText, finalText, files)
       if (pendingFiles.length) clearPendingAiFiles(histKey)
       if (dropped.length) scheduleDropSummary(histKey, dropped, (m) => askLLM(m))
       scheduleMemoryRefresh(histKey, getAiHistory(histKey), (m) => askLLM(m))
+      try {
+        storeMessage(memoryJid, 'assistant', finalText)
+        // Background only: extract facts / roll summary.
+        scheduleMemoryPostProcess(memoryJid, (m) => askLLM(m))
+      } catch (err) {
+        logger.warn('long memory schedule failed:', (err as Error)?.message ?? err)
+      }
+    } else if (stickerSent) {
+      if (pendingFiles.length) clearPendingAiFiles(histKey)
+      markAutoStickerSent(histKey)
+      return
     } else {
       finalText = await tx('aiEmpty')
     }
+    if (stickerSent) markAutoStickerSent(histKey)
 
     // Render image results.
     // Two modes below: explicit image search, or illustrations inside a normal answer.
@@ -1177,6 +1288,17 @@ export default {
       }
     }
 
+    const flushStickers = async (): Promise<void> => {
+      if (!pendingStickers.length) return
+      // small pause so it feels like "picked a sticker" after the text
+      await new Promise((r) => setTimeout(r, 700))
+      for (let i = 0; i < pendingStickers.length; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 900))
+        try { await ctx.sendSticker(pendingStickers[i]!) } catch (err) { logger.warn('favorite sticker send failed:', (err as Error)?.message ?? err) }
+      }
+      pendingStickers.length = 0
+    }
+
     const sendBody = async (text: string) => {
       // Parse raw text so fenced code/HTML stays intact (waText would mangle it).
       const parts = parseRich(text)
@@ -1184,14 +1306,17 @@ export default {
         try {
           await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' })
           await sendHtmlDocs(parts)
+          await flushStickers()
           return
         } catch {
           await ctx.reply(waText(richToText(parts)))
           await sendHtmlDocs(parts)
+          await flushStickers()
           return
         }
       }
       await ctx.reply(waText(text))
+      await flushStickers()
     }
 
     if (searchMode && limitedImages.length) {
@@ -1322,14 +1447,17 @@ export default {
       try {
         await sendRichParts(ctx.sock, ctx.chat, parts, { title: 'Wakaru' })
         await sendHtmlDocs(parts)
+        await flushStickers()
         return
       } catch (err) {
         logger.warn('ai rich send failed, plain fallback:', err)
         await ctx.reply(waText(richToText(parts)))
         await sendHtmlDocs(parts)
+        await flushStickers()
         return
       }
     }
     await ctx.reply(waText(raw))
+    await flushStickers()
   },
 }

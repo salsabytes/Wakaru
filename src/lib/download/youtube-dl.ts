@@ -30,11 +30,17 @@ const audioFromVideo = async (buf: Buffer): Promise<Buffer | null> => {
   }
 }
 
+// A gateway error means wakafy itself is timing out/down; trying the other
+// routes only queues more work on the same gateway, so fail fast instead.
+export const isWakafyGatewayError = (err: unknown): boolean =>
+  /wakafy: http (502|503|504)\b|download http (502|503|504)\b/i.test(String((err as Error)?.message ?? err)) ||
+  (err as Error)?.name === 'TimeoutError'
+
 // default is a direct m4a; format=mp3 asks the API to transcode, which is a
 // different extraction path upstream — the fallback when the direct one 422s
 const wakafyAudio = (rawUrl: string, format?: 'mp3') =>
-  wakafy.file('/v1/media/ytmp3', format ? { url: rawUrl, format } : { url: rawUrl }, { strip: /\.(mp3|m4a|webm|opus)$/i })
-const wakafyVideo = (rawUrl: string) => wakafy.file('/v1/media/ytmp4', { url: rawUrl }, { strip: /\.mp4$/i })
+  wakafy.file('/v1/media/ytmp3', format ? { url: rawUrl, format } : { url: rawUrl }, { strip: /\.(mp3|m4a|webm|opus)$/i, timeout: 60_000 })
+const wakafyVideo = (rawUrl: string) => wakafy.file('/v1/media/ytmp4', { url: rawUrl }, { strip: /\.mp4$/i, timeout: 120_000 })
 
 const videoIdOf = (rawUrl: string): string | undefined => {
   const m = rawUrl.match(/youtu\.be\/([A-Za-z0-9_-]{11})|shorts\/([A-Za-z0-9_-]{11})|(?:embed|live)\/([A-Za-z0-9_-]{11})|[?&]v=([A-Za-z0-9_-]{11})/)
@@ -112,12 +118,14 @@ export async function downloadYouTube(url: string, mode: 'audio' | 'video') {
       buf = got.buf
       title = got.title
     } catch (err) {
+      if (isWakafyGatewayError(err)) throw err
       logger.warn('yt audio direct failed, retrying as mp3:', (err as Error).message.slice(0, 120))
       try {
         const got = await wakafyAudio(url, 'mp3')
         buf = got.buf
         title = got.title
       } catch (err2) {
+        if (isWakafyGatewayError(err2)) throw err2
         // both audio routes refused, but ytmp4 still serves the video for almost
         // every one of these — pull the sound out of it instead of failing
         const got = await wakafyVideo(url)

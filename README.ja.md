@@ -89,7 +89,7 @@ npm run start           # QR
 |---|---|
 | AI / chat | `.ai`, `.menu`, `.wiki`, `.setlang`, `.remind`, `.afk` |
 | Media / sticker | `.sticker`, `.toimg`, `.brat`, `.toaudio`, `.hd`, `.iqc` |
-| Downloader | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.pixiv`, `.soundcloud`, `.spotify`, `.twitter` |
+| Downloader | `.play`, `.ytmp3`, `.ytmp4`, `.tiktok`, `.instagram`, `.facebook`, `.pinterest`, `.pixiv`, `.cosplay`, `.soundcloud`, `.spotify`, `.twitter` |
 | Group | `.kick`, `.promote`, `.demote`, `.add`, `.hidetag`, `.antilink`, `.antidelete`, `.welcome`, `.goodbye` |
 | Game | `.family100` |
 | Owner | `.mode`, `.prefix`, `.limit`, `.update`, `.eval`, `.aistatus` |

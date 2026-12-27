@@ -290,6 +290,7 @@ impl StreamDecoder {
                         fs_sbr,
                         &mut self.sbr_pool,
                         &mut self.pending_sbrs,
+                        &mut self.sbr_active,
                     )?;
                 }
             }

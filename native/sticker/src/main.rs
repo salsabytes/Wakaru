@@ -70,22 +70,34 @@ fn main() -> ExitCode {
       }
     };
   }
-  // `--max-ms N` shortens a video sticker. A sound sticker needs the picture to
-  // end exactly when the sound does (WA keeps only 5 s of sound for them), so the
-  // caller trims both halves to the same length.
-  let (max_ms, args) = match args.first().map(String::as_str) {
-    Some("--max-ms") => {
-      let Some(ms) = args.get(1).and_then(|s| s.parse::<u32>().ok()) else {
-        eprintln!("sticker: --max-ms needs a millisecond value");
-        return ExitCode::FAILURE;
-      };
-      (Some(ms), &args[2..])
+  let mut max_ms = None;
+  let mut max_bytes = video::DEFAULT_MAX_BYTES;
+  let mut rest = args.as_slice();
+  while let Some(flag) = rest.first().map(String::as_str) {
+    match flag {
+      "--max-ms" => {
+        let Some(ms) = rest.get(1).and_then(|s| s.parse::<u32>().ok()) else {
+          eprintln!("sticker: --max-ms needs a millisecond value");
+          return ExitCode::FAILURE;
+        };
+        max_ms = Some(ms);
+        rest = &rest[2..];
+      }
+      "--max-bytes" => {
+        let Some(bytes) = rest.get(1).and_then(|s| s.parse::<usize>().ok()).filter(|n| *n > 0) else {
+          eprintln!("sticker: --max-bytes needs a positive byte count");
+          return ExitCode::FAILURE;
+        };
+        max_bytes = bytes;
+        rest = &rest[2..];
+      }
+      _ => break,
     }
-    _ => (None, &args[..]),
-  };
+  }
+  let args = rest;
   // optional trailing pack/author → embedded as WhatsApp sticker EXIF metadata
   if args.len() != 2 && args.len() != 4 {
-    eprintln!("usage: sticker [--max-ms N] <input> <output> [pack author]");
+    eprintln!("usage: sticker [--max-ms N] [--max-bytes N] <input> <output> [pack author]");
     return ExitCode::FAILURE;
   }
   let data = match fs::read(&args[0]) {
@@ -97,9 +109,9 @@ fn main() -> ExitCode {
   };
   let result = match catch_unwind(AssertUnwindSafe(|| {
     if is_mp4(&data) {
-      video::convert_video(&data, &args[1], max_ms)
+      video::convert_video(&data, &args[1], max_ms, max_bytes)
     } else if is_gif(&data) {
-      gif::convert_gif(&data, &args[1])
+      gif::convert_gif(&data, &args[1], max_bytes)
     } else {
       convert_image(&data, &args[1])
     }
@@ -475,11 +487,36 @@ fn brat_to_sticker(text: &str, output: &str, emoji_paths: &[String]) -> Result<(
   Ok(())
 }
 
+// The image crate is built without its webp feature, so decode WebP stickers
+// (first frame for animations) with the webp crate already used here.
+fn load_fit_image(data: &[u8]) -> Result<DynamicImage, Box<dyn std::error::Error>> {
+  if let Ok(img) = image::load_from_memory(data) {
+    return Ok(img);
+  }
+  let anim = webp::AnimDecoder::new(data).decode().ok();
+  if let Some(frame) = anim.as_ref().and_then(|a| a.get_frame(0)) {
+    return Ok(DynamicImage::from(&frame));
+  }
+  Ok(webp::Decoder::new(data).decode().ok_or("not an image")?.to_image())
+}
+
+// JPEG has no alpha; flatten stickers/photos onto white instead of black.
+fn flatten_white(img: &DynamicImage) -> image::RgbImage {
+  let rgba = img.to_rgba8();
+  let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+  for (x, y, p) in rgba.enumerate_pixels() {
+    let a = p[3] as u16;
+    let blend = |c: u8| ((c as u16 * a + 255 * (255 - a) + 127) / 255) as u8;
+    rgb.put_pixel(x, y, image::Rgb([blend(p[0]), blend(p[1]), blend(p[2])]));
+  }
+  rgb
+}
+
 // Re-encode until the JPEG fits max_bytes: step the quality down first, then
 // the longest edge. Stops at the first size that fits so quality stays high.
 fn fit_jpeg(input: &str, output: &str, max_bytes: usize) -> Result<(), Box<dyn std::error::Error>> {
   let data = fs::read(input)?;
-  let img = image::load_from_memory(&data)?.to_rgb8();
+  let img = flatten_white(&load_fit_image(&data)?);
   if max_bytes == 0 {
     img.save(output)?;
     return Ok(());

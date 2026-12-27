@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { wakafy, type WakafyStreamEvent, type WakafyImage } from '../api/wakafy.ts'
 import { botAiApiKey, botAiBaseUrl, botAiModel, botAiPath, botAiProvider } from './aiConfig.ts'
+import { stripMoodPreview } from './aiMood.ts'
 
 const exec = promisify(execFile)
 
@@ -69,11 +70,12 @@ const callSignal = (timeout: number, signal?: AbortSignal): AbortSignal =>
 
 const cleanMessages = (messages: ChatMsg[]): FlatMsg[] =>
   messages
-    .filter((m) => m.content?.trim() || m.files?.length)
+    .filter((m) => String(m.content ?? '').trim() || m.files?.length)
     .map((m) => ({
       role: m.role === 'system' ? 'system' : m.role === 'assistant' ? 'assistant' : 'user',
-      content: (m.content || '').trim() || (m.files?.length ? 'Tolong analisis file ini.' : ''),
+      content: String(m.content ?? '').trim() || (m.files?.length ? 'Tolong analisis file ini.' : ''),
     }))
+    .filter((m) => m.content.trim().length > 0)
 
 const toWakafyFiles = (files: AiFileInput[]): any[] =>
   files.map((f) => {
@@ -116,7 +118,18 @@ const shrinkImage = async (f: AiFileInput, b64Budget: number): Promise<AiFileInp
     const input = join(dir, 'in.bin')
     const output = join(dir, 'out.jpg')
     await writeFile(input, raw)
-    await exec(SIDECAR, ['fit', input, output, String(rawBudget)], { timeout: 30_000 })
+    const fit = (src: string): Promise<unknown> =>
+      exec(SIDECAR, ['fit', src, output, String(rawBudget)], { timeout: 30_000 })
+    try {
+      await fit(input)
+    } catch (err) {
+      // Older sidecars cannot decode WebP inside `fit`; `timg` can peel the
+      // first frame to PNG first, and `fit` already understands PNG.
+      if (!/^image\/webp$/i.test(String(f.mime || ''))) throw err
+      const png = join(dir, 'decoded.png')
+      await exec(SIDECAR, ['timg', input, png], { timeout: 30_000 })
+      await fit(png)
+    }
     const buf = await readFile(output)
     if (buf.length) {
       out = { data: buf.toString('base64'), mime: 'image/jpeg', name: String(f.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg' }
@@ -184,6 +197,7 @@ const cleanPreview = (s: string): string => {
       return t !== ':::' && !t.startsWith(':::writing')
     })
     .join('\n')
+  out = stripMoodPreview(out)
   return [...out].filter((ch) => {
     const c = ch.codePointAt(0) ?? 0
     return c < 0xe000 || c > 0xf8ff
@@ -213,7 +227,9 @@ const wakafyProvider: LLMProvider = {
     }
     if (dropped) {
       const last = payload.messages[payload.messages.length - 1]
-      if (last?.role === 'user') last.content += `\n\n[${dropped} lampiran tidak terkirim: melebihi batas ukuran API]`
+      if (last?.role === 'user') {
+        last.content += `\n\n[internal: ${dropped} lampiran terlalu besar untuk ikut terbaca — jangan bilang pesan user gagal terkirim; kalau perlu minta versi lebih kecil atau satu per satu]`
+      }
     }
     if (Buffer.byteLength(JSON.stringify(payload)) > API_BODY_MAX) {
       throw new Error('ai: pesan/lampiran kegedean buat API (maks ~250KB)')
@@ -275,8 +291,15 @@ const openaiCompatProvider: LLMProvider = {
   },
 }
 
+let providerOverride: LLMProvider | undefined
+
+// Optional runtime provider override (used by integration tests and embedders).
+export const setLLMProvider = (provider?: LLMProvider): void => {
+  providerOverride = provider
+}
+
 export const getProvider = (): LLMProvider =>
-  botAiProvider() === 'openai-compatible' ? openaiCompatProvider : wakafyProvider
+  providerOverride ?? (botAiProvider() === 'openai-compatible' ? openaiCompatProvider : wakafyProvider)
 
 const transient = (msg: string): boolean =>
   /HTTP 5\d\d|http 5\d\d|429|502|503|504|gateway|timeout|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|Unusual activity|sentinel|conversation|empty response|plugin error/i.test(msg) &&

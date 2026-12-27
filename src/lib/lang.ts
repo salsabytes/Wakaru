@@ -123,14 +123,16 @@ const STRINGS: Record<string, Record<string, string>> = {
     listFooter: 'nanti pilih format mp3/mp4, atau langsung balas nomor + format (mis. 2 mp4). 3 menit aja ya 😉',
     playCancelled: 'oke, dibatalin 👍 — ketik `.play <judul>` kapan aja buat cari lagi',
     outOfRange: 'nomornya cuma 1–5 aja ya 😉',
-    pickFormat: 'pilih format buat *{title}*',
+    pickFormat: '@{who}, pilih format buat *{title}*',
     footer3min: '3 menit aja ya 😉',
     playFailed: '❌ play failed: {msg}',
+    playGatewayFailed:
+      '❌ server download lagi timeout/gangguan. Daftar hasilnya masih aktif — balas nomor + format buat coba lagi ya, mis. *1 mp3*.',
     playUnavailable:
       '😖 sumbernya nggak bisa kasih file itu sekarang. Daftar hasilnya masih aktif — balas nomor lain ya, mis. *2 mp3*.',
     stickerUsage: 'reply ke foto/video/gif, atau kirim langsung pake .sticker 🛸 — nama pack optional: .sticker <pack>|<author> (mis. .sticker rawr|buatan gweh)',
     soundstickerUsage:
-      '🔊 soundsticker: kirim foto/video (atau reply ke foto/video) pake caption .ss — nanti bot minta suaranya. maksimal 10 detik (5 detik kalau dari video)',
+      '🔊 soundsticker: kirim foto/video (atau reply ke foto/video) pake caption .ss — nanti bot minta suaranya. maksimal 10 detik',
     soundstickerAskAudio:
       '🖼️ oke, fotonya udah aku pegang. sekarang kirim voice note / audio-nya ya — balas di chat ini, 1 menit ⏳',
     soundstickerPickSound: '🎬 video-nya udah aku pegang. mau pake suara dari video itu, atau kirim audio sendiri?',
@@ -166,6 +168,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     wikiFailed: 'wiki gagal 😢 — coba lagi ntar ya',
     shortlinkUsage: 'kasih linknya dong — mis. {prefix}shortlink https://github.com/salsabytes/Wakaru 🔗',
     shortlinkFailed: 'shortlink gagal 😢 — coba lagi ntar ya',
+    lirikUsage: 'kasih judul lagunya dong — mis. {prefix}lirik evaluasi hindia 🎵',
+    lirikNotFound: 'nggak nemu lirik buat "{query}" 😢 coba judul atau artis lain',
+    lirikFailed: 'lirik gagal 😢 — coba lagi ntar ya',
     pixivUsage:
       '🎨 *Pixiv* — cari ilustrasi dari Pixiv\n' +
       '• `{prefix}pixiv alya kujou` — cari aman (default)\n' +
@@ -175,6 +180,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     pixivResult: '🎨 hasil Pixiv buat *"{query}"* — {n} gambar:',
     pixivNotFound: 'nggak nemu ilustrasi buat "{query}" 😢 coba kata kunci atau tag lain',
     pixivFailed: 'pixiv gagal 😢 — coba lagi ntar ya',
+    cosplayResult: '📸 cosplay buat kamu — {n} foto:',
+    cosplayNotFound: 'nggak nemu cosplay buat "{query}" 😢 coba kata lain',
+    cosplayFailed: 'cosplay gagal 😢 — coba lagi ntar ya',
     groupOnly: 'command ini khusus grup ya 📛',
     groupStatusUsage:
       '📸 kirim foto/video dengan caption {prefix}groupstatus, atau reply foto/video pake {prefix}swgc — teks doang juga bisa: {prefix}swgc <teks>',
@@ -291,14 +299,16 @@ const STRINGS: Record<string, Record<string, string>> = {
     listFooter: 'then pick mp3/mp4 format, or reply number + format (e.g. 2 mp4). 3 minutes only 😉',
     playCancelled: 'ok, cancelled 👍 — run `.play <title>` anytime to search again',
     outOfRange: 'numbers are only 1–5 😉',
-    pickFormat: 'pick a format for *{title}*',
+    pickFormat: '@{who}, pick a format for *{title}*',
     footer3min: '3 minutes only 😉',
     playFailed: '❌ play failed: {msg}',
+    playGatewayFailed:
+      '❌ the download server timed out/is having trouble. The result list is still active — reply with number + format to try again, e.g. *1 mp3*.',
     playUnavailable:
       '😖 the source can\'t serve that file right now. The result list is still active — reply with another number, e.g. *2 mp3*.',
     stickerUsage: 'reply to a photo/video/gif, or send one directly with .sticker 🛸 — optional pack name: .sticker <pack>|<author> (e.g. .sticker rawr|made by me)',
     soundstickerUsage:
-      '🔊 soundsticker: send a photo/video (or reply to one) with the .ss caption — the bot then asks for the sound. max 10 seconds (5 when it comes from a video)',
+      '🔊 soundsticker: send a photo/video (or reply to one) with the .ss caption — the bot then asks for the sound. max 10 seconds',
     soundstickerAskAudio:
       '🖼️ got the photo. now send the voice note / audio — just answer in this chat, 1 minute ⏳',
     soundstickerPickSound: '🎬 got the video. use the sound from that video, or send your own audio?',
@@ -334,6 +344,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     wikiFailed: 'wiki failed 😢 — try again later',
     shortlinkUsage: 'give me a link — e.g. {prefix}shortlink https://github.com/salsabytes/Wakaru 🔗',
     shortlinkFailed: 'shortlink failed 😢 — try again later',
+    lirikUsage: 'give me a song title — e.g. {prefix}lirik evaluasi hindia 🎵',
+    lirikNotFound: 'no lyrics found for "{query}" 😢 try another title or artist',
+    lirikFailed: 'lyrics failed 😢 — try again later',
     pixivUsage:
       '🎨 *Pixiv* — search Pixiv illustrations\n' +
       '• `{prefix}pixiv alya kujou` — safe search (default)\n' +
@@ -343,6 +356,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     pixivResult: '🎨 Pixiv results for *"{query}"* — {n} images:',
     pixivNotFound: 'no illustrations found for "{query}" 😢 try another keyword or tag',
     pixivFailed: 'pixiv failed 😢 — try again later',
+    cosplayResult: '📸 cosplay for you — {n} photos:',
+    cosplayNotFound: 'no cosplay found for "{query}" 😢 try another word',
+    cosplayFailed: 'cosplay failed 😢 — try again later',
     groupOnly: 'this command works in groups only 📛',
     groupStatusUsage:
       '📸 send a photo/video with the {prefix}groupstatus caption, or reply to one with {prefix}swgc — text only works too: {prefix}swgc <text>',

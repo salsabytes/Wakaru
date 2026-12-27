@@ -10,8 +10,7 @@
 //!   prior header is an error, not LC success.
 //! - Legal geometry change resets band tables (`SbrHeader::band_geometry_changed`).
 //! - A missing FIL after HE is active upsamples and keeps QMF history.
-//! - Truncated or malformed SBR/FIL is always an error, even before the
-//!   first successful payload (`sbr_active` does not gate that).
+//! - Malformed/truncated SBR side info falls back to 2x upsampled AAC core.
 
 use super::bits::BitReader;
 use super::channel_map::{ElemKind, Element, PlaneMap, mono_mix, reorder};
@@ -90,6 +89,7 @@ pub(crate) fn ingest_fil(
     fs_sbr: u32,
     pool: &mut SbrPool,
     pending: &mut Vec<((ElemKind, u8), Box<SbrExtensionData>)>,
+    sbr_active: &mut bool,
 ) -> Result<()> {
     if cnt == 0 {
         // fill_element()'s `while (cnt > 0)` loop never runs: a
@@ -103,30 +103,79 @@ pub(crate) fn ingest_fil(
     // Vec for roundtripping, which would allocate on every padded LC frame.
     // Peek on a copy so all other extensions keep their existing validation.
     let mut peek = *br;
-    if peek.read(4)? == 0 {
+    let ext_type = peek.read(4)?;
+    if ext_type == 0 {
         let bits = cnt.checked_mul(8).ok_or(Error::ExtensionPayloadInvalid)? - 4;
         *br = peek;
         return br.skip(bits);
     }
+    // EXT_SBR_DATA (13) / EXT_SBR_DATA_CRC (14). Mark HE-AAC even if parsing
+    // fails, so a skipped frame cannot change the output rate later.
+    let is_sbr = matches!(ext_type, 0x0d | 0x0e);
     let start = br.bit_position();
+    let need = u64::from(cnt).saturating_mul(8);
+    let start_br = *br;
     let id_aac = match last_elem {
         Some((ElemKind::Cpe, _)) => IdSynEle::Cpe,
         _ => IdSynEle::Sce,
     };
     let prev = last_elem.and_then(|(k, t)| pool.prev_header(k, t));
+    // Parse on a copy so bad SBR data can be skipped cleanly.
+    let mut sub = start_br;
     let parsed =
-        ExtensionPayload::parse_with_sbr(br, cnt, id_aac, fs_sbr, prev, &mut pool.recycled);
+        ExtensionPayload::parse_with_sbr(&mut sub, cnt, id_aac, fs_sbr, prev, &mut pool.recycled);
     let attach_res = match parsed {
-        Ok(ExtensionPayloadOrSbr::Sbr(ext)) => attach(last_elem, pending, ext),
-        Ok(_) => Ok(()),
-        Err(e) => Err(e),
+        Ok(ExtensionPayloadOrSbr::Sbr(ext)) => {
+            *br = sub;
+            attach(last_elem, pending, ext)
+        }
+        Ok(_) => {
+            *br = sub;
+            Ok(())
+        }
+        Err(e) if recoverable_sbr(e) => {
+            // Ignore invalid SBR side info; core audio still plays.
+            if is_sbr {
+                *sbr_active = true;
+            }
+            *br = start_br;
+            let _ = br.skip(need as u32);
+            return Ok(());
+        }
+        Err(e) => {
+            *br = start_br;
+            let _ = br.skip(need as u32);
+            return Err(e);
+        }
     };
     let used = br.bit_position().saturating_sub(start);
-    let need = u64::from(cnt).saturating_mul(8);
-    if used < need {
+    if attach_res.is_err() || used < need {
+        // Unattached or duplicate SBR: skip it and keep the core frame.
+        if attach_res.is_err() {
+            if is_sbr {
+                *sbr_active = true;
+            }
+            *br = start_br;
+            let _ = br.skip(need as u32);
+            return Ok(());
+        }
         let _ = br.skip((need - used) as u32);
     }
     attach_res
+}
+
+fn recoverable_sbr(e: Error) -> bool {
+    matches!(
+        e,
+        Error::UnexpectedEnd
+            | Error::SbrQmfInvalid
+            | Error::SbrFreqBandInvalid
+            | Error::SbrGridInvalid
+            | Error::SbrHuffInvalid
+            | Error::PsDataInvalid
+            | Error::ExtensionPayloadInvalid
+            | Error::UnsupportedExtensionSbr(_)
+    )
 }
 
 fn attach(
@@ -169,46 +218,33 @@ pub(crate) fn apply_and_layout(
         Some(_) => return Err(Error::Format("SBR output rate must be 1x or 2x core")),
         None => sample_rate.saturating_mul(2),
     };
+
+    let lone_ok = elems.len() == 1;
+    let mut out: Vec<Vec<f32>> = Vec::new();
     let mut out_n = 0usize;
+    let mut fallback = false;
     for e in elems {
-        let n = e.planes();
-        let end = e.plane.saturating_add(n);
-        if end > planar.len() {
-            return Err(Error::Format("SBR element plane missing"));
-        }
         let ext = take_pending(pending, (e.kind, e.tag));
-        let n_out = {
-            let slot = pool.slot(e.kind, e.tag, fs_sbr)?;
-            match n {
-                1 => slot.dec.fill_core_f32(&[planar[e.plane].as_slice()])?,
-                2 => slot
-                    .dec
-                    .fill_core_f32(&[planar[e.plane].as_slice(), planar[e.plane + 1].as_slice()])?,
-                _ => return Err(Error::Format("SBR element plane missing")),
+        match process_element(pool, e, planar, fs_sbr, ext, lone_ok, &mut out, &mut out_n) {
+            Ok(()) => {}
+            Err(err) if recoverable_sbr(err) => {
+                fallback = true;
+                break;
             }
-            let n_out = match ext.as_deref() {
-                Some(ext) => {
-                    slot.hdr = Some(ext.header);
-                    slot.dec.process_prepared(ext)?
-                }
-                None => slot.dec.upsample_prepared()?,
-            };
-            if n_out != n && !(elems.len() == 1 && n == 1 && n_out == 2) {
-                return Err(Error::Format("SBR plane count mismatch"));
-            }
-            while planar.len() < e.plane + n_out {
-                planar.push(Vec::with_capacity(2048));
-            }
-            for i in 0..n_out {
-                write_f32(&mut planar[e.plane + i], slot.dec.pcm_plane(i));
-            }
-            n_out
-        };
-        if let Some(b) = ext {
-            pool.recycled = Some(b);
+            Err(err) => return Err(err),
         }
-        out_n = e.plane + n_out;
     }
+
+    if fallback {
+        // SBR DSP failed: reset and output upsampled core at the same rate.
+        out.clear();
+        out_n = 0;
+        for e in elems {
+            upsample_element(pool, e, planar, fs_sbr, lone_ok, &mut out, &mut out_n)?;
+        }
+    }
+
+    *planar = out;
     let lone = out_n == 1;
     layout(planar, order, mix_down_mono, lone);
     if !mix_down_mono && out_n > 0 {
@@ -218,6 +254,98 @@ pub(crate) fn apply_and_layout(
         }
     }
     Ok(fs_sbr)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_element(
+    pool: &mut SbrPool,
+    e: &Element,
+    planar: &[Vec<f32>],
+    fs_sbr: u32,
+    ext: Option<Box<SbrExtensionData>>,
+    lone_ok: bool,
+    out: &mut Vec<Vec<f32>>,
+    out_n: &mut usize,
+) -> Result<()> {
+    let n = e.planes();
+    if e.plane + n > planar.len() {
+        return Err(Error::Format("SBR element plane missing"));
+    }
+    let (n_out, ext) = {
+        let slot = pool.slot(e.kind, e.tag, fs_sbr)?;
+        match n {
+            1 => slot.dec.fill_core_f32(&[planar[e.plane].as_slice()])?,
+            2 => slot.dec.fill_core_f32(&[
+                planar[e.plane].as_slice(),
+                planar[e.plane + 1].as_slice(),
+            ])?,
+            _ => return Err(Error::Format("SBR element plane missing")),
+        };
+        let n_out = match ext.as_deref() {
+            Some(ext) => {
+                slot.hdr = Some(ext.header);
+                slot.dec.process_prepared(ext)?
+            }
+            None => slot.dec.upsample_prepared()?,
+        };
+        if n_out != n && !(lone_ok && n == 1 && n_out == 2) {
+            return Err(Error::Format("SBR plane count mismatch"));
+        }
+        write_element(out, e.plane, n_out, &slot.dec);
+        (n_out, ext)
+    };
+    if let Some(b) = ext {
+        pool.recycled = Some(b);
+    }
+    *out_n = e.plane + n_out;
+    Ok(())
+}
+
+fn upsample_element(
+    pool: &mut SbrPool,
+    e: &Element,
+    planar: &[Vec<f32>],
+    fs_sbr: u32,
+    lone_ok: bool,
+    out: &mut Vec<Vec<f32>>,
+    out_n: &mut usize,
+) -> Result<()> {
+    let n = e.planes();
+    if e.plane + n > planar.len() {
+        return Err(Error::Format("SBR element plane missing"));
+    }
+    let n_out = {
+        let slot = pool.slot(e.kind, e.tag, fs_sbr)?;
+        let hdr = slot.hdr;
+        let n_ch = if e.kind == ElemKind::Cpe { 2 } else { 1 };
+        slot.dec = SbrDecoder::new(fs_sbr, n_ch)?;
+        slot.hdr = hdr;
+        match n {
+            1 => slot.dec.fill_core_f32(&[planar[e.plane].as_slice()])?,
+            2 => slot.dec.fill_core_f32(&[
+                planar[e.plane].as_slice(),
+                planar[e.plane + 1].as_slice(),
+            ])?,
+            _ => return Err(Error::Format("SBR element plane missing")),
+        };
+        let n_out = slot.dec.upsample_prepared()?;
+        if n_out != n && !(lone_ok && n == 1 && n_out == 2) {
+            return Err(Error::Format("SBR plane count mismatch"));
+        }
+        write_element(out, e.plane, n_out, &slot.dec);
+        n_out
+    };
+    *out_n = e.plane + n_out;
+    Ok(())
+}
+
+fn write_element(out: &mut Vec<Vec<f32>>, plane: usize, n_out: usize, dec: &SbrDecoder) {
+    if out.len() < plane + n_out {
+        out.resize_with(plane + n_out, || Vec::with_capacity(2048));
+    }
+    for i in 0..n_out {
+        write_f32(&mut out[plane + i], dec.pcm_plane(i));
+    }
 }
 
 fn write_f32(dst: &mut Vec<f32>, src: &[f32]) {

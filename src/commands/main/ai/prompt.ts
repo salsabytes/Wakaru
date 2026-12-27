@@ -6,6 +6,9 @@ import { messageStore, recentByChat } from '../../../lib/wa/store.ts'
 import { resolveJid } from '../../../lib/wa/lid.ts'
 import { fetchContributors } from '../../../lib/contributors.ts'
 import { describeMessage, formatMemory } from '../../../lib/ai/aiMemory.ts'
+import { getAiMood } from '../../../lib/ai/aiHistory.ts'
+import { formatMood } from '../../../lib/ai/aiMood.ts'
+import { formatFavoriteStickersPrompt, listFavoriteStickers, refreshFavoriteStickers } from '../../../lib/ai/aiStickers.ts'
 import { getGrounding } from '../../../lib/ai/aiKnowledge.ts'
 import { AGENT_RULES } from '../../../lib/ai/agentFiles.ts'
 import { formatTaskScratchpad } from '../../../lib/ai/aiTask.ts'
@@ -150,6 +153,7 @@ const DECISION_RUBRIC = [
   '- Group subject/description/members in CONTEXT are fresh and visible: answer from CONTEXT directly, never claim no access or ask screenshots; ignore stale HANDOFF/history saying otherwise - CONTEXT wins.',
   '- Handle slang/typos/mixed/unclear messages; use any [interpreted intent] hint, but reply in user language/tone.',
   '- Be direct and concise: no preambles ("Siap", "Oke aku cek", "Aku lanjutkan"), no plans, no filler. Act or answer.',
+  '- CASUAL CHAT (greeting, joke, teasing, reaction, curhat, banter): reply like normal WhatsApp typing — ONE short natural sentence (often 5–15 words), no lists/paragraphs/essays, no restating the question, no "Sebagai AI". Only answer longer when the user is genuinely asking for information, explanation, or help.',
   '- When asked to do something, act immediately with available tools/markers; never stall about access/executor/endpoint or send a status checklist instead of acting.',
   '- "fitur"/"feature"/"command" = create src/commands/<category>/<name>.ts with real run(ctx), never a test/ file even if named "test".',
   '- Lists/buttons/carousels: use ctx.sendList/ctx.sendButtons (src/lib/wa/buttons.ts) or relayMessage, not sock.sendMessage. Read buttons.ts if unsure.',
@@ -170,6 +174,7 @@ export interface AgentSystemOpts {
   recentLimit?: number
   includeMembers?: boolean
   sinceMs?: number
+  longTermMemory?: string
 }
 
 export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpts): Promise<ChatMsg> {
@@ -178,9 +183,12 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     buildContext(ctx, { recentLimit: opts.recentLimit, includeMembers: opts.includeMembers, sinceMs: opts.sinceMs }),
     fetchContributors(),
     listCommands(),
+    refreshFavoriteStickers(),
   ])
   const grounding = getGrounding(ctx.chat)
   const memory = formatMemory(histKey)
+  const mood = formatMood(getAiMood(histKey))
+  const favoriteStickers = formatFavoriteStickersPrompt(listFavoriteStickers())
   const task = opts.activeTask || formatTaskScratchpad(histKey)
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   const lang = language()
@@ -211,6 +219,9 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
   const intentLine = opts.intent
     ? `CURRENT INTENT (hint): ${opts.intent.intent} (confidence ${opts.intent.confidence}, ${opts.intent.reason}). Needs repo=${opts.intent.needs.repo} write=${opts.intent.needs.write} bot=${opts.intent.needs.bot} web=${opts.intent.needs.web}.`
     : ''
+  const chatStyle = opts.intent?.intent === 'chat'
+    ? 'CHAT STYLE: for casual talk, answer in ONE short WhatsApp-style sentence; only be longer if the user is clearly asking for information or help.'
+    : ''
 
   const repoBlock = !ctx.isOwner
     ? [
@@ -228,6 +239,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
         ].join('\n')
       : 'Repo tools for this Wakaru workspace are NOT active for this request. Never claim you accessed or changed files/terminal. You can still chat, build standalone content, research (if tools available), or use @run bot commands.'
 
+  const longTerm = String(opts.longTermMemory || '').trim() // prebuilt long-term memory block
   const handoff = [memory, task ? `active_task:\n${task}` : ''].filter(Boolean).join('\n\n')
   const parts: string[] = [
     voice,
@@ -236,12 +248,17 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     'You are Wakaru (Wakaru/わかる), WhatsApp bot by Salsabila R. (github.com/salsabytes, 088218292156), repo github.com/salsabytes/Wakaru, MIT.',
     `Contributors: ${contributors}.`,
     '',
+    mood,
+    '',
     // Keep fresh dynamic context near the top: the AI endpoint truncates very long system prompts (~8k chars).
     'CONTEXT:',
     context,
     '',
+    favoriteStickers,
+    '',
     ...DECISION_RUBRIC,
     ...(intentLine ? ['', intentLine] : []),
+    ...(chatStyle ? [chatStyle] : []),
     '',
     ...COMMON_FORMAT,
     '',
@@ -253,6 +270,7 @@ export async function buildAgentSystem(ctx: CommandContext, opts: AgentSystemOpt
     commandList || '(none)',
     ownerLine,
     ...(grounding ? ['', 'GROUNDING:', grounding] : []),
+    ...(longTerm ? ['', longTerm] : []),
     ...(handoff ? ['', 'HANDOFF (older compacted notes; fresh CONTEXT above is authoritative and overrides stale claims):', handoff] : []),
   ]
 
