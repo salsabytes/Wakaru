@@ -164,6 +164,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     wikiUsage: 'kasih katanya dong — mis. {prefix}wiki soekarno 📖',
     wikiNotFound: 'nggak nemu artikel buat "{query}" 😢 coba kata kunci lain',
     wikiFailed: 'wiki gagal 😢 — coba lagi ntar ya',
+    lirikUsage: 'kasih judul lagunya dong — mis. {prefix}lirik evaluasi hindia 🎵',
+    lirikNotFound: 'nggak nemu lirik buat "{query}" 😢 coba judul atau artis lain',
+    lirikFailed: 'lirik gagal 😢 — coba lagi ntar ya',
     pixivUsage:
       '🎨 *Pixiv* — cari ilustrasi dari Pixiv\n' +
       '• `{prefix}pixiv alya kujou` — cari aman (default)\n' +
@@ -330,6 +333,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     wikiUsage: 'give me a query — e.g. {prefix}wiki soekarno 📖',
     wikiNotFound: 'no article found for "{query}" 😢 try another keyword',
     wikiFailed: 'wiki failed 😢 — try again later',
+    lirikUsage: 'give me a song title — e.g. {prefix}lirik evaluasi hindia 🎵',
+    lirikNotFound: 'no lyrics found for "{query}" 😢 try another title or artist',
+    lirikFailed: 'lyrics failed 😢 — try again later',
     pixivUsage:
       '🎨 *Pixiv* — search Pixiv illustrations\n' +
       '• `{prefix}pixiv alya kujou` — safe search (default)\n' +
