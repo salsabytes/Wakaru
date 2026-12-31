@@ -171,6 +171,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     lirikUsage: 'kasih judul lagunya dong — mis. {prefix}lirik evaluasi hindia 🎵',
     lirikNotFound: 'nggak nemu lirik buat "{query}" 😢 coba judul atau artis lain',
     lirikFailed: 'lirik gagal 😢 — coba lagi ntar ya',
+    translateUsage:
+      'kasih teksnya dong — mis. {prefix}translate ja halo apa kabar 🌐 atau reply pesan lalu {prefix}translate ja',
+    translateFailed: 'translate gagal 😢 — coba lagi ntar ya',
     pixivUsage:
       '🎨 *Pixiv* — cari ilustrasi dari Pixiv\n' +
       '• `{prefix}pixiv alya kujou` — cari aman (default)\n' +
@@ -347,6 +350,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     lirikUsage: 'give me a song title — e.g. {prefix}lirik evaluasi hindia 🎵',
     lirikNotFound: 'no lyrics found for "{query}" 😢 try another title or artist',
     lirikFailed: 'lyrics failed 😢 — try again later',
+    translateUsage:
+      'give me some text — e.g. {prefix}translate ja hello how are you 🌐 or reply to a message with {prefix}translate ja',
+    translateFailed: 'translate failed 😢 — try again later',
     pixivUsage:
       '🎨 *Pixiv* — search Pixiv illustrations\n' +
       '• `{prefix}pixiv alya kujou` — safe search (default)\n' +
